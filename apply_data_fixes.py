@@ -42,6 +42,23 @@ FIXES = {
          "req=!lfw_lesterfwardconv3done"),
     ],
 
+    # BUG-0xx: the station weapons terminal ("Welcome to <station> Weapons
+    # Terminal") draws its 42x24 text grid 6 units below the middle of the
+    # screen, which assumes a screen at least 204 units tall.  It was given
+    # 256x192, so the bottom row (the blue status bar with your balance) was
+    # cut in half.  272x204 keeps the 4:3 shape of the monitor.
+    "x8_corridor.txt": [
+        (1, "screenwidth=256", "screenwidth=272"),
+        (1, "screenheight=192", "screenheight=204"),
+    ],
+
+    # The first view of the starbase trading room starts so far to the right
+    # that the Commerce Link (contracts) monitor on the left wall is half out
+    # of frame, though it can still be clicked.  Move the room camera left.
+    "x8_bazaar.txt": [
+        (1, "\tcameraposx=647", "\tcameraposx=585"),
+    ],
+
     "scenarios.txt": [
         (1,
          "include coop_escort_3.txtX",
@@ -311,6 +328,34 @@ FIXES = {
     "compinterfaces.txt": [
         (1, "\tid=mkxladara2", "\tid=mkxladr2"),
         (1, "\tid=mkxladarat", "\tid=mkxladrt"),
+        # The M2-SNS repair schematic: the line to the upper right shield chip started at (200,130), empty
+        # space under the relay, instead of at the cluster at (200,70), so it hung in mid-air.  The M1-SNS, which
+        # this layout was copied from, has (200,70).
+        (1, "line=200,130,240,90,2", "line=200,70,240,90,2"),
+    ],
+
+    # Issue #50: the Remora-only modules (remorareact, remorasensor) live in modules_npc.txt.  The shop stock
+    # generator (TradeLocation::addRandomModules) only picks module classes whose basevalue is at least 1, and the
+    # Remora RCS (AP-RCS1) has basevalue=2505, so it could turn up in shops, cheap and better than the shop RCS
+    # units.  Set to 0 so the module stays on the Remora but is never stocked.  (Restored: this entry was dropped
+    # by a later clean-up although the 0.4.0 changelog still listed it.)
+    "modules_npc.txt": [
+        (1, "    basevalue=2505\n", "    basevalue=0\n"),
+    ],
+
+    # The mechanic's Modules page prints its status text in a 146 x 199 pane that starts at y=57, and the Buy/Sell
+    # Module button sat at y=209.  With a long stat list plus "No free <slot> slot for module." and "Cannot afford this
+    # module." (which wraps to two lines) the text ran under the button.  The button moves to y=221, the row the Pods page's
+    # Sell Pod and the Repair button already use.
+    "ui_x7.txt": [
+        (1, "    button=208,209,72,`%Buy Module,MECHANIC_MODULETRANSACTION,MECHANIC_CAN_BUY_MODULE",
+            "    button=208,221,72,`%Buy Module,MECHANIC_MODULETRANSACTION,MECHANIC_CAN_BUY_MODULE"),
+        (1, "    greyedbutton=208,209,72,Buy Module,NONE,MECHANIC_CANNOT_BUY_MODULE",
+            "    greyedbutton=208,221,72,Buy Module,NONE,MECHANIC_CANNOT_BUY_MODULE"),
+        (1, "    button=208,209,72,`%Sell Module,MECHANIC_MODULETRANSACTION,MECHANIC_CAN_SELL_MODULE",
+            "    button=208,221,72,`%Sell Module,MECHANIC_MODULETRANSACTION,MECHANIC_CAN_SELL_MODULE"),
+        (1, "    greyedbutton=208,209,72,Sell Module,NONE,MECHANIC_CANNOT_SELL_MODULE",
+            "    greyedbutton=208,221,72,Sell Module,NONE,MECHANIC_CANNOT_SELL_MODULE"),
     ],
 
 
@@ -339,9 +384,30 @@ FIXES = {
     # with the button above it. Width and colour code are the Enceladus's own
     # and stay unchanged.
     "ui_enceladus.txt": [
+        # Sensors AUTO button.  The commands SENSOR_SET_AUTO / SENSOR_UNSET_AUTO and the state SENSORS_AUTO are in the
+        # exe (while on, the sensor screen keeps the most dangerous contact selected), but the UI lines were commented
+        # out (and sat on top of the LADAR button).  Now live, right of LADAR at x=101.
+        (1,
+         "#button=65,143,30,`$AUTO,SENSOR_UNSET_AUTO,SENSORS_AUTO\n#button=65,143,30,`8AUTO,SENSOR_SET_AUTO,!SENSORS_AUTO\n",
+         "    button=101,143,30,`$AUTO,SENSOR_UNSET_AUTO,SENSORS_AUTO,tooltip=Keep the most dangerous contact selected\n    button=101,143,30,`8AUTO,SENSOR_SET_AUTO,!SENSORS_AUTO,tooltip=Keep the most dangerous contact selected\n"),
         (1,
          "    button=128,170,80,`!Undock,UNDOCK,CAN_UNDOCK\n",
          "    button=158,170,80,`!Undock,UNDOCK,CAN_UNDOCK\n"),
+        # Depot buttons (Repair Systems / Repair Hull / Buy CM / Buy Torpedo).  The Ceres and Proxima docking
+        # screen already has them; the Enceladus never got them, so docked at a depot it could do nothing.
+        # Same place as on the Ceres, 80 wide so they clear the JUMP and Undock buttons below.
+        (1,
+         "    data=3,60,250,48,JUMPGATE_STATE,IS_DOCKED_WITH_JUMPGATE\n",
+         "    data=3,60,250,48,JUMPGATE_STATE,IS_DOCKED_WITH_JUMPGATE\n"
+         "\n    data=3,60,250,48,DEPOT_STATE,IS_DOCKED_WITH_DEPOT\n"
+         "\n    button=158,110,80,`$REPAIR SYSTEMS,REPAIR_MODULES_AT_DEPOT,CAN_REPAIR_MODULES_AT_DEPOT"
+         "\n    greyedbutton=158,110,80,REPAIR SYSTEMS,NONE,CANNOT_REPAIR_MODULES_AT_DEPOT"
+         "\n    button=158,122,80,`$REPAIR HULL,REPAIR_HULL_AT_DEPOT,CAN_REPAIR_HULL_AT_DEPOT"
+         "\n    greyedbutton=158,122,80,REPAIR HULL,NONE,CANNOT_REPAIR_HULL_AT_DEPOT"
+         "\n    button=158,134,80,`$BUY CM,BUY_CM_AT_DEPOT,CAN_BUY_CM_AT_DEPOT"
+         "\n    greyedbutton=158,134,80,BUY CM,NONE,CANNOT_BUY_CM_AT_DEPOT"
+         "\n    button=158,146,80,`$BUY TORPEDO,REARM_AT_DEPOT,CAN_REARM_AT_DEPOT"
+         "\n    greyedbutton=158,146,80,BUY TORPEDO,NONE,CANNOT_REARM_AT_DEPOT\n"),
         # The Helm Control and Orbital tabs of this console carry `linkto=helm`, which is what shows the
         # damage static / offline state of the module; the Weapons and Cargo tabs of the same console had
         # no link (the Weapons one is a commented-out `#linkto=weapon`), so they never showed any damage.
@@ -377,6 +443,12 @@ FIXES = {
     # Same for Ceres (also used by the Proxima's console) and Remora: their Weapons / Cargo tabs show the
     # damage static of the helm like the other tabs of the console.
     "ui_ceres.txt": [
+        # Sensors AUTO button.  The commands SENSOR_SET_AUTO / SENSOR_UNSET_AUTO and the state SENSORS_AUTO are in the
+        # exe (while on, the sensor screen keeps the most dangerous contact selected), but the UI lines were commented
+        # out (and sat inside the waveform display).  Now live, right of LADAR at x=101.
+        (1,
+         "#button=65,96,30,`$AUTO,SENSOR_UNSET_AUTO,SENSORS_AUTO\n#button=65,96,30,`8AUTO,SENSOR_SET_AUTO,!SENSORS_AUTO\n",
+         "    button=101,143,30,`$AUTO,SENSOR_UNSET_AUTO,SENSORS_AUTO,tooltip=Keep the most dangerous contact selected\n    button=101,143,30,`8AUTO,SENSOR_SET_AUTO,!SENSORS_AUTO,tooltip=Keep the most dangerous contact selected\n"),
         (1,
          "    tabname=Cargo\n    width=256\n    height=192\n",
          "    tabname=Cargo\n    width=256\n    height=192\n    linkto=helm\n"),
@@ -388,6 +460,12 @@ FIXES = {
          "    shortname=c_weapons2\n    tabname=Weapons\n    width=256\n    height=192\n#linkto=weapon\n    linkto=helm\n"),
     ],
     "ui_remora.txt": [
+        # Sensors AUTO button.  The commands SENSOR_SET_AUTO / SENSOR_UNSET_AUTO and the state SENSORS_AUTO are in the
+        # exe (while on, the sensor screen keeps the most dangerous contact selected), but the UI lines were commented
+        # out.  Now live, right of LADAR at x=101.
+        (1,
+         "#button=65,96,30,`$AUTO,SENSOR_UNSET_AUTO,SENSORS_AUTO\n#button=65,96,30,`8AUTO,SENSOR_SET_AUTO,!SENSORS_AUTO\n",
+         "    button=101,96,30,`$AUTO,SENSOR_UNSET_AUTO,SENSORS_AUTO,tooltip=Keep the most dangerous contact selected\n    button=101,96,30,`8AUTO,SENSOR_SET_AUTO,!SENSORS_AUTO,tooltip=Keep the most dangerous contact selected\n"),
         (1,
          "    tabname=Cargo\n    width=256\n    height=192\n",
          "    tabname=Cargo\n    width=256\n    height=192\n    linkto=helm\n"),
@@ -410,6 +488,45 @@ FIXES = {
         (1,
          "    hasmenu=true\n\tscreen=c_commstate",
          "\tscreen=c_commstate"),
+    ],
+
+    # Aki Hasagawa's stealth tips (owi_akihasagawa3.txt) say to turn inside "blue nebulae only", but the nav screen
+    # you start with cannot tell nebulae apart: the nav computers come in three skins (uiprefix NavMap1/2/3 in
+    # modules_navcom.txt) and only NavMap3 draws the three nebula kinds in different colours.  NavMap2 (NM/60, the
+    # Ceres MkIII's stock one, and SNM/50) draws all of them in the same blue, NavMap1 (NM/80, NM/99, SNM/40, SNM/66)
+    # in the same green.  Two new elements (805, 806) in Aki's voice follow the "blue nebulae only" line.
+    "owi_akihasagawa3.txt": [
+        (1,
+         "Only use those if you absolutely HAVE to.\ntaketo=810\nend conversationelement\n",
+         "Only use those if you absolutely HAVE to.\ntaketo=805\nend conversationelement\n"
+         "\n"
+         "begin conversationelement\n"
+         "elementid=805\n"
+         "text=Oh #stand_chintouch wait, one catch with that, and it's a sneaky one. 'Blue nebulae' only helps if your nav screen "
+         "can actually tell nebulae apart. The nav computer on a stock Ceres, the NM/60 (and the SNM/50 too), paints EVERY "
+         "nebula the same blue, the nasty ones included. So a nebula that'll cook your systems looks exactly like a safe one. "
+         "Not ideal, haha.\n"
+         "taketo=806\n"
+         "end conversationelement\n"
+         "\n"
+         "begin conversationelement\n"
+         "elementid=806\n"
+         "text=What you want is a full colour nav computer, the CNM and NV/T ones. On those the safe nebulae are a pale blue, "
+         "the charged ones are purple, and the deadly ones are blotchy red and green. #stand_fingertip And if you went and bought "
+         "one of the green screens instead, the NM/80, NM/99 or the SNM/40 and 66, well, that was a bit of a silly buy, "
+         "because everything is green on those. Safe or deadly, doesn't matter!\n"
+         "taketo=810\n"
+         "end conversationelement\n"),
+    ],
+
+    # The follow-up email repeats the "blue nebula" tip; same caveat as above, as one more bullet.
+    "owi_akihasagawaemail1.txt": [
+        (1,
+         "* Red and purple nebulae and asteroid belts are NOT your friends!^^",
+         "* Red and purple nebulae and asteroid belts are NOT your friends!^^"
+         "* Heads up: only a full colour nav computer (the CNM and NV/T ones) shows which nebulae are blue, purple or red. "
+         "The NM/60 on a stock Ceres and the SNM/50 draw every nebula the same blue, and the green screens (NM/80, NM/99, "
+         "SNM/40, SNM/66) draw them all green, so on those you can't tell a safe nebula from a deadly one.^^"),
     ],
 }
 
@@ -448,6 +565,61 @@ import re
 
 _GENERIC_EMAIL_OPENING = re.compile(
     r"^(Thank you for purchasing|Congratulations on purchasing) this ([^!.^]+?)([!.])")
+
+
+# Depots.  The game has a complete "DP-9 Depot" station class (spacestationclasses.txt, type=depot) with
+# hull repair (5 credits per repair point), module repair, countermeasure refill and a torpedo rearm, plus the
+# docking-screen buttons for them -- but no sector file ever places one, so none can be found.  This adds one
+# `begin depot` block to each of the main systems, 25 Gm from that system's first listed station (the other
+# side if that would leave the map).  File -> name shown on the nav screen.
+DEPOT_SECTORS = (
+    ("sector_cansa.txt", "Cansa"), ("sector_carruthers.txt", "Carruthers"), ("sector_diwali.txt", "Diwali"),
+    ("sector_galileo.txt", "Galileo"), ("sector_leo.txt", "Leo"), ("sector_magella.txt", "Magella"),
+    ("sector_maru.txt", "Maru"), ("sector_parssus.txt", "Parssus"), ("sector_sagan.txt", "Sagan"),
+    ("sector_tega.txt", "Tega"), ("sector_twosisters.txt", "Two Sisters"),
+)
+DEPOT_OFFSET = 25
+DEPOT_MAP_LIMIT = 330
+
+
+def depot_block(index, name, x, y):
+    return ("\nbegin depot\n\tname=%s Depot\n\trego=OP-DEPOT%02d\n\tclass=dp9\n\tlocationx=%d\n\tlocationy=%d\n"
+            "end depot\n" % (name, index, x, y))
+
+
+def add_depot(text, index, name):
+    """Returns `text` with a depot after the first station block, or None if it has no usable station."""
+    import re
+    m = re.search(r"begin station\r?\n(.*?)end station\r?\n", text, re.S)
+    if not m or "begin depot" in text:
+        return None
+    lx = re.search(r"^\s*locationx=(-?\d+)", m.group(1), re.M)
+    ly = re.search(r"^\s*locationy=(-?\d+)", m.group(1), re.M)
+    if not (lx and ly):
+        return None
+    x, y = int(lx.group(1)), int(ly.group(1))
+    x += DEPOT_OFFSET if abs(x + DEPOT_OFFSET) <= DEPOT_MAP_LIMIT else -DEPOT_OFFSET
+    return text[:m.end()] + depot_block(index, name, x, y) + text[m.end():]
+
+
+def apply_depots(assets_dir, mod_dst_dir):
+    """Writes the depot-carrying sector files into the mod folder.  Returns how many were written."""
+    assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
+    done = 0
+    for index, (filename, name) in enumerate(DEPOT_SECTORS):
+        src = mod_dst_dir / filename
+        if not src.is_file():
+            src = assets_dir / filename
+        if not src.is_file():
+            print(f"  [SKIP] {filename}: not found in {assets_dir}")
+            continue
+        out = add_depot(src.read_text(encoding="utf-8"), index, name)
+        if out is None:
+            print(f"  [SKIP] {filename}: no station block to place a depot next to, or already has a depot")
+            continue
+        (mod_dst_dir / filename).write_text(out, encoding="utf-8")
+        done += 1
+    return done
 
 
 def personalise_module_emails(assets_dir, mod_dst_dir):
@@ -580,6 +752,10 @@ def apply_all(assets_dir, mod_dst_dir):
         (mod_dst_dir / filename).write_text(content, encoding="utf-8")
         applied += 1
         print(f"  [OK] {filename}")
+
+    depots = apply_depots(assets_dir, mod_dst_dir)
+    if depots:
+        print(f"  [OK] {depots} depots added (repair, rearm and countermeasure refill)")
 
     emails = personalise_module_emails(assets_dir, mod_dst_dir)
     if emails:
