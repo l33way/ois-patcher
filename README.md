@@ -49,7 +49,7 @@ Python on Windows is installed using the official **Python Install Manager (`.ms
    - When prompted in that terminal window to **add the global commands directory (`%LocalAppData%\Python\bin`) to your `PATH`**, press **`y`** (Yes) so `python`, `py`, and `pip` work everywhere.
    - *(Note: If you didn't get the prompt or closed the window early, open PowerShell or Command Prompt and run `py install default --configure`. If you need to add the directory to `PATH` manually later, click Start, search for **"Edit environment variables for your account"**, and add `%LocalAppData%\Python\bin` to your user `Path`.)*
 3. **The `pefile` Package:**
-   - The patcher needs the `pefile` package to read and patch the game files. If it isn't installed yet, **`ois_patcher.py` will automatically ask if you want to install it** right when you run it and will handle it for you (or you can install it manually anytime via `py -m pip install pefile`).
+   - The patcher needs the `pefile` package to read and patch the game files. If it isn't installed yet, **`ois_patcher.py` will automatically ask if you want to install it** right when you run it and will handle it for you. To install dependencies from the repository, run `py -m pip install -r requirements.txt` (or install just this package with `py -m pip install pefile`).
 
 ### Step 2: Download and Extract the Patcher
 
