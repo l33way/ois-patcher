@@ -188,14 +188,14 @@ A Python virtual environment is a project-local Python setup. It keeps packages 
 
 From the repository folder, create and activate one:
 
-**Windows PowerShell**
+### Windows PowerShell
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-**Linux / macOS**
+### Linux / macOS
 
 ```sh
 python3 -m venv .venv
@@ -210,6 +210,8 @@ python -m unittest discover -s tests -v
 ```
 
 The current unit tests use Python's built-in `unittest`, so they add no test-only package. The requirements file installs `pefile`, which is used by the patcher. When finished, run `deactivate` to leave the virtual environment. The `.venv/` directory is local to your checkout and should not be committed.
+
+The offline regression checks in `tools/dll/test_dll_step.py` and `tools/gog/test_gog_port.py` are included in this test run. Other `tools/**/test_*.py` scripts exercise patched game executables under emulation; they need an `ois.exe` or `ois_server.exe` path and are run individually with the command shown at the top of each script, so they are not part of automatic test discovery. If VS Code's test list does not update after adding tests, run **Test: Refresh Tests** from the Command Palette or use the refresh button in Test Explorer.
 
 ---
 

@@ -1,10 +1,15 @@
 import hashlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import apply_data_fixes
 import dll_update
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class ManifestTests(unittest.TestCase):
@@ -94,6 +99,30 @@ class DataFixTests(unittest.TestCase):
                 [(1, "old line", "new line")],
             )
         )
+
+
+class ToolScriptTests(unittest.TestCase):
+    def _assert_script_succeeds(self, relative_path):
+        script = ROOT / relative_path
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"{relative_path} failed:\n{result.stdout}\n{result.stderr}",
+        )
+
+    def test_offline_dll_update_tool(self):
+        self._assert_script_succeeds("tools/dll/test_dll_step.py")
+
+    def test_offline_gog_port_tool(self):
+        self._assert_script_succeeds("tools/gog/test_gog_port.py")
 
 
 if __name__ == "__main__":
