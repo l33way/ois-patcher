@@ -14,7 +14,7 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 
 ### [0.4.3] - 2026-12-30
 
-- Minor changes to readme and code comments
+- Minor changes to code comments
 
 ### [0.4.2] - 2026-11-18
 
