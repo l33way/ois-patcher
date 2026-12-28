@@ -309,7 +309,7 @@ def _plugin_call(name, *args, default=None, **kwargs):
     otherwise returns `default`. Only a missing personal_variants.py is tolerated: an ImportError
     raised from inside the plugin is a bug in it and is reported, not swallowed."""
     try:
-        import personal_variants
+        import personal_variants # pyright: ignore[reportMissingImports] (Due to how this is structured, personal_variants.py is optional and not shipped with this repo.)
     except ModuleNotFoundError as e:
         if e.name != "personal_variants":
             raise
@@ -4998,7 +4998,7 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except KeyboardInterrupt:
-        print("\nCancelled.")
+        print("\nCancelled. Changes may not have been applied correctly, best to rerun the patcher.")
         sys.exit(130)
     except Exception:
         import traceback
