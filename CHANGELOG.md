@@ -12,6 +12,10 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 
 ## Version History
 
+### [0.4.3] - 2026-12-30
+
+- Minor changes to readme and code comments
+
 ### [0.4.2] - 2026-11-18
 
 - **Crash fix (exe, client):** Hailing a depot no longer crashes the game. `PrivateCommsManager::switchTo` sent starbases to the station comms screen but depots (ship type 3) down the conversation path; a depot has no conversation, so `firstValidConversationOption` read through a null pointer when you pressed Enter in the hail list (the crash log pointed at that function, called from the hail list's key handler). A depot now answers like a starbase (the hail list already built its entries the same way). Verified by emulating the branch for every ship type (`tools/comms/test_depot_hail.py`: fails on the stock exe, passes patched) on both Steam and GOG.
