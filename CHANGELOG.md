@@ -15,6 +15,7 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 ### [0.4.3] - 2026-12-30
 
 - Minor changes to code comments
+- **Usability:** Ctrl+C cancellation now warns that changes may not have been applied correctly and recommends rerunning the patcher.
 
 ### [0.4.2] - 2026-11-18
 
