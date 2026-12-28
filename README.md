@@ -182,6 +182,35 @@ Keep all of these files together in the same folder:
 - **`text_fixes.py`** — Spelling, grammar, and quest logic correction snippets loaded automatically by `apply_data_fixes.py`.
 - **`mod/oisbugfix/`** — Contains `modinfo.txt`; populated at install time by `apply_data_fixes.py`.
 
+## Developer Setup and Unit Tests
+
+A Python virtual environment is a project-local Python setup. It keeps packages installed for this project separate from other Python projects and from your system Python. Activating it makes `python` and `pip` in that terminal refer to the environment; it does not change the Python installation or affect other terminals. In VS Code, select the environment's interpreter with **Python: Select Interpreter**.
+
+From the repository folder, create and activate one:
+
+**Windows PowerShell**
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**Linux / macOS**
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Then install the project's dependencies and run the unit tests:
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+The current unit tests use Python's built-in `unittest`, so they add no test-only package. The requirements file installs `pefile`, which is used by the patcher. When finished, run `deactivate` to leave the virtual environment. The `.venv/` directory is local to your checkout and should not be committed.
+
 ---
 
 ## Limitation of liability
