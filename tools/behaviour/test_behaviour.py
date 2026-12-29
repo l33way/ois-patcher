@@ -12,8 +12,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EDI, UC_X86_REG_EIP
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EDI, UC_X86_REG_EIP  # pyright: ignore[reportMissingImports]
 
 
 def main():

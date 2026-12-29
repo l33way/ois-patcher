@@ -8,13 +8,13 @@ apply ("byte mismatch").  (The GOG ois_server.exe is byte-for-byte the Steam one
 This module is what makes the GOG build work.  It was contributed in Issue #64 (a Claude-assisted port, reviewed and run on a
 GOG install by the reporter) and adapted here.  How it works:
 
-  * The build is recognised from ois.exe itself (the PE TimeDateStamp), not from which files sit in the folder.
-  * For the GOG client exe only, each ported fix_* function is re-run with every Steam address in its source replaced by the
+- The build is recognised from ois.exe itself (the PE TimeDateStamp), not from which files sit in the folder.
+- For the GOG client exe only, each ported fix_* function is re-run with every Steam address in its source replaced by the
     GOG one (MAP below; an AST rewrite of the function's own source).  Every site is still byte-checked before anything is
     written, with the expected bytes translated the same way, so a wrong table entry makes a fix skip, never corrupt.
-  * A new fix goes in UNPORTED (skipped on GOG, with a message) until its GOG addresses are in MAP; run tools/gog/align.py.
+- A new fix goes in UNPORTED (skipped on GOG, with a message) until its GOG addresses are in MAP; run tools/gog/align.py.
     A skipped fix is always safe; applying one at a Steam address in a different build is not.
-  * Steam installs and the server exe never go through any of this.
+- Steam installs and the server exe never go through any of this.
 
 Status: MAP covers all 49 client fixes: the 34 of release 0.4.1 (25 in PORTED, 9 that sit at the same addresses in both
 builds) came from the issue's table; the 13 added since were derived from a real GOG ois.exe with tools/gog/align.py
@@ -26,6 +26,7 @@ import ast
 import inspect
 import struct
 import textwrap
+from typing import Any
 
 GOG_TIMESTAMP = 1557139745
 
@@ -150,7 +151,11 @@ PORTED = [
     "fix_movecamera_null_ship", "fix_stationary_while_docking", "fix_ship_sound_listener",
     "fix_scenario_autosave", "fix_power_drain_modifier", "fix_terminal_power_units",
     "fix_news_enter_without_selection", "fix_pds_panel_name_overflow",
-    "fix_nav_jump_range_efficiency", "fix_station_to_ship_crash",    "fix_pds_hit_chance_label", "fix_autopilot_overshoot_stop", "fix_module_id_alias", "fix_weapon_spinup", "fix_shop_stat_labels", "fix_jump_range_rating", "fix_solar_range_rating", "fix_sensor_ratings", "fix_resolution_list_duplicates", "fix_mail_select_out_of_range", "fix_config_blank_line_log", "fix_eng_move_empty_slot", "fix_free_station_undock_permission", "fix_depot_hail", "fix_spinup_label",
+    "fix_nav_jump_range_efficiency", "fix_station_to_ship_crash", "fix_pds_hit_chance_label",
+    "fix_autopilot_overshoot_stop", "fix_module_id_alias", "fix_weapon_spinup", "fix_shop_stat_labels",
+    "fix_jump_range_rating", "fix_solar_range_rating", "fix_sensor_ratings", "fix_resolution_list_duplicates",
+    "fix_mail_select_out_of_range", "fix_config_blank_line_log", "fix_eng_move_empty_slot",
+    "fix_free_station_undock_permission", "fix_depot_hail", "fix_spinup_label",
 ]
 
 # Client fixes that need no table: their code and data sit at the same addresses in both builds (they applied on GOG before
@@ -161,7 +166,7 @@ NATIVE = ["fix_burnvector_travelstate", "fix_burnvector_singularity", "fix_allst
 
 # Client fixes added after the port was made. Their Steam addresses are not known to be right for GOG, so on GOG they are
 # skipped (label shown in the summary) instead of being applied blind.
-UNPORTED = {}
+UNPORTED: dict[str, str] = {}
 
 LO, HI = 0x401000, 0x700000
 REVERSE = {v: k for k, v in MAP.items()}
@@ -175,28 +180,28 @@ def is_gog_client(pe):
 def translate_bytes(b, at_va=None, gog_va=None):
     """Rewrites a Steam byte string for GOG: absolute addresses found in MAP are replaced, and (when the position is known)
     rel32 CALL/JMP operands whose Steam target is in MAP are recomputed for the GOG position."""
-    b = bytearray(b)
+    buf = bytearray(b)
     i = 0
-    while i < len(b):
-        if at_va is not None and b[i] in (0xE8, 0xE9) and i + 5 <= len(b):
-            tgt = at_va + i + 5 + struct.unpack_from("<i", b, i + 1)[0]
+    while i < len(buf):
+        if at_va is not None and gog_va is not None and buf[i] in (0xE8, 0xE9) and i + 5 <= len(buf):
+            tgt = at_va + i + 5 + struct.unpack_from("<i", buf, i + 1)[0]
             if tgt in MAP:
-                struct.pack_into("<i", b, i + 1, MAP[tgt] - (gog_va + i + 5))
+                struct.pack_into("<i", buf, i + 1, MAP[tgt] - (gog_va + i + 5))
                 i += 5
                 continue
-        if i + 4 <= len(b):
-            v = struct.unpack_from("<I", b, i)[0]
+        if i + 4 <= len(buf):
+            v = struct.unpack_from("<I", buf, i)[0]
             if v in MAP and v != MAP[v]:
-                struct.pack_into("<I", b, i, MAP[v])
+                struct.pack_into("<I", buf, i, MAP[v])
                 i += 4
                 continue
         i += 1
-    return bytes(b)
+    return bytes(buf)
 
 
 class _Translate(ast.NodeTransformer):
     def __init__(self):
-        self.unknown = set()
+        self.unknown: set[int] = set()
 
     def visit_If(self, node):
         # `if server: <server addresses> else: <client addresses>`: only the client branch runs for a GOG ois.exe, and the
@@ -228,10 +233,12 @@ class _Translate(ast.NodeTransformer):
             node.func = ast.copy_location(ast.Name("_gog_verify_site", ast.Load()), f)
         # bytes.fromhex("...") literals that embed absolute addresses
         if isinstance(f, ast.Attribute) and f.attr == "fromhex" and node.args and isinstance(node.args[0], ast.Constant):
-            s = node.args[0].value.replace(" ", "")
-            t = translate_bytes(bytes.fromhex(s)).hex().upper()
-            if t != s.upper():
-                node.args[0] = ast.Constant(t)
+            raw_val = node.args[0].value
+            if isinstance(raw_val, str):
+                s = raw_val.replace(" ", "")
+                t = translate_bytes(bytes.fromhex(s)).hex().upper()
+                if t != s.upper():
+                    node.args[0] = ast.copy_location(ast.Constant(t), node.args[0])
         return node
 
 
@@ -252,27 +259,39 @@ def build_ported(P, names=None):
     """{name: GOG version of P.<name>} for every fix that could be translated; {name: reason} for the ones that could not."""
     ported, failed = {}, {}
     for name in (names or PORTED):
+        orig: Any | None = None
         try:
             orig = getattr(P, name)
+            if orig is None:
+                raise AttributeError(f"{name} is missing from the patcher module")
             tree = ast.parse(textwrap.dedent(inspect.getsource(orig)))
             tr = _Translate()
             tree = tr.visit(tree)
             # bytes([0x.., ...]) lists: translate embedded absolute addresses
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "bytes" \
-                        and node.args and isinstance(node.args[0], ast.List) \
-                        and all(isinstance(e, ast.Constant) and type(e.value) is int for e in node.args[0].elts):
-                    raw = bytes(e.value for e in node.args[0].elts)
-                    new = translate_bytes(raw)
-                    if new != raw:
-                        node.args[0].elts = [ast.Constant(x) for x in new]
+                        and node.args and isinstance(node.args[0], ast.List):
+                    elts = node.args[0].elts
+                    int_vals: list[int] = []
+                    all_ints = True
+                    for e in elts:
+                        if isinstance(e, ast.Constant) and type(e.value) is int:
+                            int_vals.append(e.value)
+                        else:
+                            all_ints = False
+                            break
+                    if all_ints:
+                        raw = bytes(int_vals)
+                        new = translate_bytes(raw)
+                        if new != raw:
+                            node.args[0].elts = [ast.Constant(x) for x in new]
             leftover = tr.unknown - SERVER_ONLY_OK
             if leftover:
                 raise RuntimeError(f"no GOG address for {sorted(hex(x) for x in leftover)}")
             ast.fix_missing_locations(tree)
             # module-level constants the fix reads (site tables, address tuples) are translated too, in a private copy of
             # the module namespace, so the real constants (used by the Steam build and the server) stay untouched
-            ns = dict(P.__dict__)
+            ns: dict[str, Any] = dict(P.__dict__)
             for n in {x.id for x in ast.walk(tree) if isinstance(x, ast.Name)}:
                 if n in ns and n != name and not callable(ns[n]):
                     t = _translate_value(ns[n])
@@ -283,7 +302,8 @@ def build_ported(P, names=None):
             setattr(P, name, orig)  # keep the original bound in the module; dispatch happens in the wrappers
         except Exception as e:       # a fix that changed since the table was made: skip it on GOG, don't take the patch down
             failed[name] = str(e)
-            setattr(P, name, orig)
+            if orig is not None:
+                setattr(P, name, orig)
     return ported, failed
 
 

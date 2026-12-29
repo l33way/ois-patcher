@@ -3,12 +3,18 @@
 Usage: scan_slots.py <ois.exe> <ois.pdb> [out.json]"""
 import re, sys, json
 import pefile
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32
-from capstone.x86 import X86_OP_REG, X86_OP_MEM
+from capstone import Cs, CS_ARCH_X86, CS_MODE_32  # pyright: ignore[reportMissingImports]
+from capstone.x86 import X86_OP_REG, X86_OP_MEM  # pyright: ignore[reportMissingImports]
 from pdbsyms import load_publics
 
 exe, pdb = sys.argv[1], sys.argv[2]
-pe = pefile.PE(exe); base = pe.OPTIONAL_HEADER.ImageBase
+pe = pefile.PE(exe)
+optional_header = pe.OPTIONAL_HEADER
+if optional_header is None:
+    raise ValueError(f"{exe} has no PE optional header")
+base = getattr(optional_header, "ImageBase", None)
+if not isinstance(base, int):
+    raise ValueError(f"{exe} has no integer PE ImageBase")
 t = [s for s in pe.sections if s.Name.startswith(b".text")][0]
 tva = base + t.VirtualAddress; tdata = t.get_data()
 pubs = load_publics(pdb, tva); starts = sorted(pubs)

@@ -546,7 +546,7 @@ for _name, _entries in TEXT_FIXES.items():
 
 # --- PLUGIN HOOK ---
 try:
-    from personal_variants import DATA_FIXES
+    from personal_variants import DATA_FIXES  # pyright: ignore[reportMissingImports]
     for _name, _entries in DATA_FIXES.items():
         FIXES.setdefault(_name, []).extend(_entries)
 except ImportError:
@@ -633,7 +633,10 @@ def personalise_module_emails(assets_dir, mod_dst_dir):
         for block in re.split(r"(?m)^(?=begin module\s*$)", text):
             name = re.search(r"(?m)^\s*name=(.+?)\s*$", block)
             maker = re.search(r"(?m)^\s*manufacturer=(.+?)\s*$", block)
-            if name and maker:
+            if name is not None and maker is not None:
+                maker_name = maker.group(1)
+                module_name = name.group(1)
+
                 def fix(m):
                     nonlocal n
                     body = m.group(2)
@@ -641,8 +644,8 @@ def personalise_module_emails(assets_dir, mod_dst_dir):
                     if not mm:
                         return m.group(0)
                     n += 1
-                    return (m.group(1) + mm.group(1) + " your " + maker.group(1) + " "
-                            + name.group(1) + " " + mm.group(2) + mm.group(3) + body[mm.end():])
+                    return (m.group(1) + mm.group(1) + " your " + maker_name + " "
+                            + module_name + " " + mm.group(2) + mm.group(3) + body[mm.end():])
                 block = re.sub(r"(?m)^(\s*email=)(.*)$", fix, block, count=1)
             new_text.append(block)
         if n:

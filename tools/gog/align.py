@@ -15,8 +15,8 @@ import struct
 import sys
 
 import pefile
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32
-from capstone.x86 import X86_OP_IMM, X86_OP_MEM
+from capstone import Cs, CS_ARCH_X86, CS_MODE_32  # pyright: ignore[reportMissingImports]
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM  # pyright: ignore[reportMissingImports]
 
 md = Cs(CS_ARCH_X86, CS_MODE_32)
 md.detail = True
@@ -25,11 +25,18 @@ md.detail = True
 class Image:
     def __init__(self, path):
         self.pe = pefile.PE(path)
-        self.base = self.pe.OPTIONAL_HEADER.ImageBase
+        optional_header = self.pe.OPTIONAL_HEADER
+        if optional_header is None:
+            raise ValueError(f"{path} has no PE optional header")
+        image_base = getattr(optional_header, "ImageBase", None)
+        image_size = getattr(optional_header, "SizeOfImage", None)
+        if not isinstance(image_base, int) or not isinstance(image_size, int):
+            raise ValueError(f"{path} has invalid PE image metadata")
+        self.base = image_base
         sec = [s for s in self.pe.sections if s.Name.startswith(b".text")][0]
         self.tva = self.base + sec.VirtualAddress
         self.text = sec.get_data()[:sec.Misc_VirtualSize]
-        self.lo, self.hi = self.base, self.base + self.pe.OPTIONAL_HEADER.SizeOfImage
+        self.lo, self.hi = self.base, self.base + image_size
 
     def functions(self):
         """[(start_va, end_va)] split at runs of int3 padding."""

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import apply_data_fixes
 import dll_update
+import ois_patcher
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,8 @@ tool {digest} ../outside.dll
 
             package = dll_update.load_package(root)
             self.assertIsNotNone(package)
+            if package is None:
+                self.fail("expected a package with a valid manifest")
             self.assertEqual(dll_update.check_package(package), ([], []))
             self.assertEqual(package.original("library.dll"), original_path)
 
@@ -99,6 +102,24 @@ class DataFixTests(unittest.TestCase):
                 [(1, "old line", "new line")],
             )
         )
+
+
+class VersionTests(unittest.TestCase):
+    def test_dev_versions_sort_before_their_release(self):
+        dev_one = ois_patcher.parse_version("0.4.3_dev1")
+        dev_two = ois_patcher.parse_version("0.4.3_dev2")
+        release = ois_patcher.parse_version("0.4.3")
+        self.assertIsNotNone(dev_one)
+        self.assertIsNotNone(dev_two)
+        self.assertIsNotNone(release)
+        if dev_one is None or dev_two is None or release is None:
+            self.fail("expected valid semantic versions")
+        self.assertLess(dev_one, dev_two)
+        self.assertLess(dev_two, release)
+
+    def test_dev_version_parser_rejects_unknown_formats(self):
+        self.assertIsNone(ois_patcher.parse_version("0.4.3_dev"))
+        self.assertIsNone(ois_patcher.parse_version("0.4"))
 
 
 class ToolScriptTests(unittest.TestCase):

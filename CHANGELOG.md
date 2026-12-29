@@ -12,11 +12,12 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 
 ## Version History
 
-### [0.4.3] - 2026-12-30 (Unreleased)
+### [0.4.3_dev1] - 2026-12-30 (Unreleased)
 
 - Minor changes to code comments
 - **Usability:** Ctrl+C cancellation now warns that changes may not have been applied correctly and recommends rerunning the patcher.
 - Improved unit tests for the new fixes in 0.4.2, including the depot hail crash, depot permission, and depot placement.
+- **Developer tooling:** Cleaned up static type-check errors across tests and tools, including optional PE metadata guards and optional-tool imports.
 
 ### [0.4.2] - 2026-11-18
 

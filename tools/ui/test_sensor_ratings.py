@@ -13,8 +13,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_XMM0
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_XMM0  # pyright: ignore[reportMissingImports]
 
 GHOST = (0x493D34, 0x493D45, 0x493D56, 0x493D67)
 DETECT = (0x493FA2, 0x493FB3, 0x493FC4, 0x493FD5)
@@ -82,7 +82,7 @@ def main():
         print(("  PASS " if ok else "  FAIL ") + f"{name:<8} quality {q:<4} -> {d:<8} ghosts {((sides + 1) // 2) * n + k:>3} -> {g}")
     print("  detection spread:", spread_d, " ghost spread:", spread_g)
     # the line that used to be "Range : <float>Gm": run its argument set-up up to the formatter call
-    from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EDX
+    from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EDX  # pyright: ignore[reportMissingImports]
     cls = 0x2000000
     emu.uc.mem_map(cls, 0x1000)
     emu.uc.mem_write(cls + 0x108, struct.pack("<f", 123.0))

@@ -9,10 +9,11 @@ Nothing here runs the game.
 import struct
 import sys
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE, UcError
-from unicorn.x86_const import (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
-                               UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESI, UC_X86_REG_ESP,
-                               UC_X86_REG_EBP, UC_X86_REG_XMM2)
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE, UcError  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import (  # pyright: ignore[reportMissingImports]
+    UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EDI, UC_X86_REG_EIP,
+    UC_X86_REG_ESI, UC_X86_REG_ESP, UC_X86_REG_EBP, UC_X86_REG_XMM2,
+)
 import pefile
 
 IB = 0x400000
@@ -38,6 +39,7 @@ class Emu:
         self.uc.hook_add(UC_HOOK_CODE, self._hook)
         self.pe = pe
         self.stopped_at = None
+        self.efficiency: int = 0
 
     # -- tiny allocator / struct builders ----------------------------------
     def alloc(self, size):

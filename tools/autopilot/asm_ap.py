@@ -10,7 +10,7 @@ Leaves the heading in XMM1; XMM3 (distance) must survive, so only XMM0-2/5/6 are
 """
 import struct
 import sys
-from keystone import Ks, KS_ARCH_X86, KS_MODE_32
+from keystone import Ks, KS_ARCH_X86, KS_MODE_32  # pyright: ignore[reportMissingImports]
 
 SOURCE = """
     movss   xmm1, [ebp-0x10]

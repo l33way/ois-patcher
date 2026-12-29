@@ -12,18 +12,28 @@ import struct
 import sys
 
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EDI, UC_X86_REG_ESP
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EDI, UC_X86_REG_ESP  # pyright: ignore[reportMissingImports]
 
 SITE, LOG, NEXT, FMT = 0x4B1849, 0x4B28FA, 0x4B2907, 0x610C48
 LINE = 0x10000000
+
+
+def image_base(pe):
+    optional_header = pe.OPTIONAL_HEADER
+    if optional_header is None:
+        raise ValueError("executable has no PE optional header")
+    base = getattr(optional_header, "ImageBase", None)
+    if not isinstance(base, int):
+        raise ValueError("PE optional header has no integer ImageBase")
+    return base
 
 
 def run(exe, size, text):
     pe = pefile.PE(exe, fast_load=True)
     raw = open(exe, "rb").read()
     uc = Uc(UC_ARCH_X86, UC_MODE_32)
-    base = pe.OPTIONAL_HEADER.ImageBase
+    base = image_base(pe)
     for sec in pe.sections:
         sz = (max(sec.Misc_VirtualSize, sec.SizeOfRawData) + 0xFFF) & ~0xFFF
         uc.mem_map(base + sec.VirtualAddress, sz)
@@ -54,7 +64,7 @@ def run(exe, size, text):
 def main():
     exe = sys.argv[1]
     pe = pefile.PE(exe, fast_load=True)
-    patched = open(exe, "rb").read()[pe.get_offset_from_rva(SITE - pe.OPTIONAL_HEADER.ImageBase)] == 0xE9
+    patched = open(exe, "rb").read()[pe.get_offset_from_rva(SITE - image_base(pe))] == 0xE9
     bad = 0
     o = run(exe, 0, b"")
     ok = o["end"] == NEXT

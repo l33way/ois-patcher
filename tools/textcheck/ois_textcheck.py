@@ -217,7 +217,7 @@ GRAMMAR_SKIP_RULES = {"ENGLISH_WORD_REPEAT_BEGINNING_RULE", "EN_QUOTES", "UPPERC
 
 def scan_grammar(rows, out):
     try:
-        import language_tool_python as lt
+        import language_tool_python as lt  # pyright: ignore[reportMissingImports]
     except ImportError:
         sys.exit("--grammar needs:  pip install language-tool-python   (and Java)")
     tool = lt.LanguageTool("en-GB")
@@ -376,7 +376,8 @@ def cmd_fixes(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    description = __doc__ or ""
+    ap = argparse.ArgumentParser(description=description.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", help="list candidate errors for human review")
     s.add_argument("--assets", required=True, help="the game's assets folder")

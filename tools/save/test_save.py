@@ -10,8 +10,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EAX
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX  # pyright: ignore[reportMissingImports]
 
 SITE, SAVE_PATH, NOT_SAVING = 0x4B8789, 0x4B8793, 0x4B89DD
 

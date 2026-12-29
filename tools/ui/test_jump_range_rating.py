@@ -13,8 +13,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EFLAGS, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_XMM0
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EFLAGS, UC_X86_REG_EIP, UC_X86_REG_ESP, UC_X86_REG_XMM0  # pyright: ignore[reportMissingImports]
 
 SITES = (0x49441A, 0x49442B, 0x49443C, 0x49444D)          # 360 / 300 / 280 / 240 in the stock exe, highest first
 DRIVES = (("DVJD-400", 160), ("DVJD-450", 190), ("DVJD-500", 200), ("DVJD-600", 220), ("KIJD-10", 260),

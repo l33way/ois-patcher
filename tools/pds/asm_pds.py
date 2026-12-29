@@ -12,7 +12,7 @@ differs is a rel32 operand pointing outside the cave, i.e. a fixup the patcher
 resolves once it knows where the cave landed.
 """
 import sys
-from keystone import Ks, KS_ARCH_X86, KS_MODE_32
+from keystone import Ks, KS_ARCH_X86, KS_MODE_32  # pyright: ignore[reportMissingImports]
 
 # ---- original-exe addresses (client ois.exe 1.0.7) ------------------------
 GSWD            = 0x004A6D10   # GameData::getShipWithinDistance (stdcall, ret 0x14)
@@ -102,7 +102,7 @@ def assemble(name, base):
 def build(name):
     """-> (machine code, [(offset of rel32 operand, absolute target VA)])
     for every call/jump that leaves the cave."""
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_GRP_JUMP, CS_GRP_CALL
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32, CS_GRP_JUMP, CS_GRP_CALL  # pyright: ignore[reportMissingImports]
     base = 0x00700000
     code = assemble(name, base)
     cs = Cs(CS_ARCH_X86, CS_MODE_32)
@@ -135,7 +135,7 @@ def emit_python():
 
 
 if __name__ == "__main__":
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_32  # pyright: ignore[reportMissingImports]
     cs = Cs(CS_ARCH_X86, CS_MODE_32)
     if "--check" in sys.argv:
         # the bytes embedded in ois_patcher.py must be exactly what this source assembles to

@@ -504,8 +504,8 @@ def uninstall(game_dir, keep_backups=False, log=print):
             if bak.is_file():
                 shutil.copy2(bak, dst)
                 log(f"  [OK] restored {name} from backup")
-            elif local is not None and local.original(name) is not None:
-                shutil.copy2(local.original(name), dst)
+            elif local is not None and (orig_path := local.original(name)) is not None:
+                shutil.copy2(orig_path, dst)
                 log(f"  [OK] restored stock {name} from the package's Original/ folder")
             elif name in created or (local is not None and local.has_original_folder()
                                      and f"Original/{name}" not in local.tools):

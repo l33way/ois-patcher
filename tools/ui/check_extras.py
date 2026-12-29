@@ -16,8 +16,13 @@ def screens(path):
     text = Path(path).read_text()
     for m in re.finditer(r"begin screen(.*?)end screen", text, re.S):
         block = m.group(1)
-        name = re.search(r"shortname=(\S+)", block).group(1)
-        width, height = (int(re.search(rf"{k}=(\d+)", block).group(1)) for k in ("width", "height"))
+        name_match = re.search(r"shortname=(\S+)", block)
+        width_match = re.search(r"width=(\d+)", block)
+        height_match = re.search(r"height=(\d+)", block)
+        if name_match is None or width_match is None or height_match is None:
+            raise ValueError("screen block is missing its name or dimensions")
+        name = name_match.group(1)
+        width, height = int(width_match.group(1)), int(height_match.group(1))
         widgets = []
         for line in block.splitlines():
             line = line.strip()

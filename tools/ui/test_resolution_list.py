@@ -12,9 +12,10 @@ import struct
 import sys
 
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-from unicorn.x86_const import (UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESI,
-                               UC_X86_REG_ESP)
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import (  # pyright: ignore[reportMissingImports]
+    UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESI, UC_X86_REG_ESP,
+)
 
 LOOP_START, LOOP_END = 0x4B0B0E, 0x4B0B7B
 VEC_FIRST, VEC_LAST, VEC_END = 0x65D760, 0x65D764, 0x65D768
@@ -24,11 +25,21 @@ MODES = ([(640, 480)] * 2 + [(1280, 720)] * 3 + [(1600, 900)] * 2 + [(1920, 1080
          + [(1920, 1080)] * 2 + [(1280, 720)])
 
 
+def image_base(pe):
+    optional_header = pe.OPTIONAL_HEADER
+    if optional_header is None:
+        raise ValueError("executable has no PE optional header")
+    base = getattr(optional_header, "ImageBase", None)
+    if not isinstance(base, int):
+        raise ValueError("PE optional header has no integer ImageBase")
+    return base
+
+
 def run(exe):
     pe = pefile.PE(exe, fast_load=True)
     raw = open(exe, "rb").read()
     uc = Uc(UC_ARCH_X86, UC_MODE_32)
-    base = pe.OPTIONAL_HEADER.ImageBase
+    base = image_base(pe)
     for sec in pe.sections:
         size = (max(sec.Misc_VirtualSize, sec.SizeOfRawData) + 0xFFF) & ~0xFFF
         uc.mem_map(base + sec.VirtualAddress, size)

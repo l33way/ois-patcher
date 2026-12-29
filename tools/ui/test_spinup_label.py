@@ -17,13 +17,24 @@ IDLE_PUSHES = (0x4F11B0, 0x4F178F)           # `push 6 ; push "`0idle"` for the 
 IDLE_VA = 0x6188F0
 
 
+def image_base(pe):
+    optional_header = pe.OPTIONAL_HEADER
+    if optional_header is None:
+        raise ValueError("executable has no PE optional header")
+    base = getattr(optional_header, "ImageBase", None)
+    if not isinstance(base, int):
+        raise ValueError("PE optional header has no integer ImageBase")
+    return base
+
+
 def main():
     exe = sys.argv[1]
     pe = pefile.PE(exe, fast_load=True)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_BASERELOC"]])
     raw = open(exe, "rb").read()
-    base = pe.OPTIONAL_HEADER.ImageBase
-    relocs = {e.rva for r in pe.DIRECTORY_ENTRY_BASERELOC for e in r.entries if e.type == 3}
+    base = image_base(pe)
+    reloc_tables = getattr(pe, "DIRECTORY_ENTRY_BASERELOC", ())
+    relocs = {e.rva for r in reloc_tables for e in r.entries if e.type == 3}
 
     def read(va, n):
         for s in pe.sections:
