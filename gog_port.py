@@ -181,7 +181,7 @@ PORTED = [
 NATIVE = ["fix_burnvector_travelstate", "fix_burnvector_singularity", "fix_allstop_docked_writeguard",
           "fix_showlist_backup_clobber", "fix_pds_torpedoes", "fix_forced_conversation_first_option",
           "fix_autopilot_overshoot", "fix_autopilot_cruise_burn", "fix_behaviour_uninitialised_stealth",
-          "fix_dock_open_module_stay_off", "fix_news_initial_selection", "fix_dpi_aware_manifest"]
+          "fix_dock_open_module_stay_off", "fix_news_initial_selection"]
 
 # Client fixes added after the port was made. Their Steam addresses are not known to be right for GOG, so on GOG they are
 # skipped (label shown in the summary) instead of being applied blind.

@@ -3912,60 +3912,6 @@ def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(blob)
 
 
-def fix_dpi_aware_manifest(data, pe, ptch_va, ptch_off, cave_cursor):
-    """Add Per-Monitor DPI awareness to the embedded RT_MANIFEST so OS/touch and game cursor align."""
-    label = "DPI-aware manifest: align OS/touch cursor with in-game cursor on scaled displays"
-    if not hasattr(pe, "DIRECTORY_ENTRY_RESOURCE"):
-        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
-    target_entry = None
-    rsrc = getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None)
-    if rsrc is not None:
-        for entry in rsrc.entries:
-            if entry.id == 24:  # RT_MANIFEST
-                for res in entry.directory.entries:
-                    for lang in res.directory.entries:
-                        target_entry = lang.data.struct
-                        break
-    if target_entry is None:
-        print(f"  [SKIP] {label}: RT_MANIFEST resource not found")
-        FIXES_SKIPPED.append(label)
-        return cave_cursor
-
-    old_size = int(target_entry.Size)
-    off = pe.get_offset_from_rva(target_entry.OffsetToData)
-    old_xml = bytes(data[off:off + old_size])
-    if b"dpiAware" in old_xml:
-        print(f"  [SKIP] {label}: already DPI-aware")
-        FIXES_SKIPPED.append(label)
-        return cave_cursor
-    marker = b"</assembly>"
-    if b"requestedExecutionLevel" not in old_xml or marker not in old_xml:
-        print(f"  [SKIP] {label}: unexpected RT_MANIFEST content")
-        FIXES_SKIPPED.append(label)
-        return cave_cursor
-
-    snippet = (
-        b"  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\r\n"
-        b"    <windowsSettings>\r\n"
-        b"      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware>\r\n"
-        b"      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2, PerMonitor</dpiAwareness>\r\n"
-        b"    </windowsSettings>\r\n"
-        b"  </application>\r\n"
-    )
-    new_xml = old_xml.replace(marker, snippet + marker, 1)
-    extra = len(new_xml) - old_size
-    if extra > 0 and data[off + old_size:off + len(new_xml)] != b"\x00" * extra:
-        print(f"  [SKIP] {label}: not enough zero padding after RT_MANIFEST (need {extra} bytes)")
-        FIXES_SKIPPED.append(label)
-        return cave_cursor
-
-    data[off:off + len(new_xml)] = new_xml
-    struct.pack_into("<I", data, target_entry.get_file_offset() + 4, len(new_xml))
-    print(f"  [OK] {label}")
-    FIXES_APPLIED.append(label)
-    return cave_cursor
-
-
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -5574,7 +5520,6 @@ def main():
     cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor)
-    cave_cursor = fix_dpi_aware_manifest(data, pe, ptch_va, ptch_off, cave_cursor)
 
     # --- PLUGIN HOOK ---
     if gog:
