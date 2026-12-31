@@ -137,6 +137,35 @@ class DataFixTests(unittest.TestCase):
         entries = apply_data_fixes.FIXES["galaxy.txt"]
         self.assertEqual(entries, [(1, "    locationx=+320\n    locationy=+100\n", "    locationx=+320\n    locationy=+130\n")])
 
+    def test_engineering_terminal_matches_component_storage_size(self):
+        for fn in ("enceladus_engineering.txt", "ceres3_engineering.txt", "proxima_engineering.txt"):
+            entries = apply_data_fixes.FIXES[fn]
+            self.assertEqual(len(entries), 1)
+            _count, old_line, new_line = entries[0]
+            self.assertIn("screenwidth=256", old_line)
+            self.assertIn("screenheight=192", old_line)
+            self.assertIn("screenwidth=320", new_line)
+            self.assertIn("screenheight=240", new_line)
+
+    def test_add_missing_module_emails_populates_purchasable_modules(self):
+        assets_dir = ROOT.parent / "assets"
+        if not assets_dir.is_dir():
+            self.skipTest("game assets/ folder not present")
+        import re
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_dir = Path(tmp)
+            added = apply_data_fixes.add_missing_module_emails(assets_dir, mod_dir)
+            self.assertEqual(added, 70)
+            for src in sorted(assets_dir.glob("modules_*.txt")):
+                if src.name == "modules_npc.txt":
+                    continue
+                dst = mod_dir / src.name
+                text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+                for block in text.split("begin module")[1:]:
+                    bv = re.search(r"basevalue=(\d+)", block)
+                    if bv and int(bv.group(1)) > 0:
+                        self.assertRegex(block, r"(?m)^email=.+", f"{src.name} missing email")
+
     def test_real_assets_module_configs_when_available(self):
         assets_dir = ROOT.parent / "assets"
         if not assets_dir.is_dir():

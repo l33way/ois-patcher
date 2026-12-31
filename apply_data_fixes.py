@@ -660,6 +660,21 @@ FIXES = {
          "#Sturdiness\n"
          "configuration=defence,60,73,23,53,53,23,53,53,23,23\n"),
     ],
+
+    # Issue #52: Engineering monitor's component storage tab is 320x240 while its SYS> terminal
+    # tab is 256x192, causing the TopBar tab icons to change size when switching tabs.
+    "enceladus_engineering.txt": [
+        (1, "\tscreen=terminal\n\tscreenwidth=256\n\tscreenheight=192\n",
+            "\tscreen=terminal\n\tscreenwidth=320\n\tscreenheight=240\n"),
+    ],
+    "ceres3_engineering.txt": [
+        (1, "    screen=terminal\n    screenwidth=256\n    screenheight=192\n",
+            "    screen=terminal\n    screenwidth=320\n    screenheight=240\n"),
+    ],
+    "proxima_engineering.txt": [
+        (1, "    screen=terminal\n    screenwidth=256\n    screenheight=192\n",
+            "    screen=terminal\n    screenwidth=320\n    screenheight=240\n"),
+    ],
 }
 
 
@@ -752,6 +767,51 @@ def apply_depots(assets_dir, mod_dst_dir):
         (mod_dst_dir / filename).write_text(out, encoding="utf-8")
         done += 1
     return done
+
+
+_MISSING_EMAIL_TEMPLATES = {
+    "battery": "Thank you for purchasing your {maker} {name} battery module!^^Check your bridge power bars to monitor stored capacity and net power flow, and keep spare batteries healthy so your ship stays powered under heavy load.",
+    "generator": "Thank you for purchasing your {maker} {name} reactor module!^^Remember to monitor your reactor's emissions on the power screen, as higher output increases your thermal and EM signature.",
+    "helm": "Thank you for purchasing your {maker} {name} helm control module!^^Your helm links ship orientation, main drive control, and console tabs together—keep its components repaired so your bridge displays stay online.",
+    "ladar": "Thank you for purchasing your {maker} {name} LADAR module!^^LADAR provides active short-range scanning from your sensor console when you need detailed contact data.",
+    "maindrive": "Thank you for purchasing your {maker} {name} main drive module!^^Adjust your drive power level on the helm screen to balance acceleration against power draw and emissions.",
+    "nav": "Thank you for purchasing your {maker} {name} navigation computer!^^Use your nav screen to plot waypoints, check nebula hazards, and plan sector jumps.",
+    "rcs": "Thank you for purchasing your {maker} {name} RCS thruster module!^^Your reaction control system handles ship rotation—higher thrust turns faster, though firing RCS increases your emissions.",
+    "sensor": "Thank you for purchasing your {maker} {name} sensor suite!^^Monitor your passive sensors to detect and classify contacts before they spot you.",
+}
+
+
+def add_missing_module_emails(assets_dir, mod_dst_dir):
+    """Adds email= lines to purchasable modules that shipped without one (Issue #75)."""
+    assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
+    added = 0
+    for src in sorted(assets_dir.glob("modules_*.txt")):
+        if src.name == "modules_npc.txt":
+            continue
+        dst = mod_dst_dir / src.name
+        text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+        new_blocks, n = [], 0
+        for block in re.split(r"(?m)^(?=begin module\s*$)", text):
+            bv = re.search(r"(?m)^\s*basevalue=(\d+)\s*$", block)
+            mtype = re.search(r"(?m)^\s*type=(\S+)\s*$", block)
+            name = re.search(r"(?m)^\s*name=(.+?)\s*$", block)
+            maker = re.search(r"(?m)^\s*manufacturer=(.+?)\s*$", block)
+            has_email = re.search(r"(?m)^\s*email=", block) is not None
+            if (not has_email and bv and int(bv.group(1)) > 0 and mtype and name and maker
+                    and mtype.group(1) in _MISSING_EMAIL_TEMPLATES):
+                body = _MISSING_EMAIL_TEMPLATES[mtype.group(1)].format(
+                    maker=maker.group(1), name=name.group(1)
+                )
+                replaced, count = re.subn(r"(?m)^(?=end module\b)", f"email={body}\n", block, count=1)
+                if count:
+                    block = replaced
+                    n += 1
+            new_blocks.append(block)
+        if n:
+            mod_dst_dir.mkdir(parents=True, exist_ok=True)
+            dst.write_text("".join(new_blocks), encoding="utf-8")
+            added += n
+    return added
 
 
 def personalise_module_emails(assets_dir, mod_dst_dir):
@@ -891,6 +951,10 @@ def apply_all(assets_dir, mod_dst_dir):
     depots = apply_depots(assets_dir, mod_dst_dir)
     if depots:
         print(f"  [OK] {depots} depots added (repair, rearm and countermeasure refill)")
+
+    added_emails = add_missing_module_emails(assets_dir, mod_dst_dir)
+    if added_emails:
+        print(f"  [OK] {added_emails} module purchase emails added for modules without one")
 
     emails = personalise_module_emails(assets_dir, mod_dst_dir)
     if emails:
