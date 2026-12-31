@@ -415,7 +415,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 weight="bold" if primary else "normal",
             )
             text_w = bold_font.measure(text)
-            btn_w = width if width is not None else max(text_w + padx * 2, 76)
+            btn_w = max(width or 0, text_w + padx * 2, 76)
             super().__init__(
                 parent,
                 width=btn_w,
@@ -439,6 +439,11 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.bind("<Leave>", self._on_leave)
             self.bind("<ButtonPress-1>", self._on_press)
             self.bind("<ButtonRelease-1>", self._on_release)
+            self._redraw()
+
+        def set_primary(self, primary: bool) -> None:
+            self._primary = primary
+            self._font.configure(weight="bold" if primary else "normal")
             self._redraw()
 
         def configure(self, cnf=None, **kw):  # type: ignore[override]
@@ -522,8 +527,8 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.from_game = from_game
             self.steam_cmd = list(steam_cmd) if steam_cmd else None
             self.root.title(f"Objects in Space — ois-patcher v{ois_patcher.PATCHER_VERSION}")
-            self.root.geometry("880x650")
-            self.root.minsize(780, 560)
+            self.root.geometry("960x700")
+            self.root.minsize(860, 620)
             self.root.configure(bg=BG)
 
             repo_url = ois_patcher._detect_repo_url(HERE)
@@ -641,18 +646,39 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.release_btn = RoundedButton(actions, text="Open Release Page", command=self._open_release_page, bg_parent=BG)
             self.release_btn.pack(side="right", padx=(0, 8))
 
-            # Notebook tabs
-            nb = ttk.Notebook(outer)
-            nb.pack(fill="both", expand=True)
+            # Modern segmented pill tab bar + content host
+            tab_bar_wrap = tk.Frame(outer, bg=BG)
+            tab_bar_wrap.pack(fill="x", pady=(2, 10))
+            tab_bar = tk.Frame(tab_bar_wrap, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=4, pady=4)
+            tab_bar.pack(side="left")
 
-            overview_tab = ttk.Frame(nb, padding=(0, 10, 0, 0))
-            settings_tab = ttk.Frame(nb, padding=(0, 10, 0, 0))
-            notes_tab = ttk.Frame(nb, padding=(0, 10, 0, 0))
-            nb.add(overview_tab, text="Overview & Log")
-            nb.add(settings_tab, text="Game Settings")
-            nb.add(notes_tab, text="Release Notes")
-            if self.from_game:
-                nb.select(notes_tab)
+            tab_host = ttk.Frame(outer)
+            tab_host.pack(fill="both", expand=True)
+
+            overview_tab = ttk.Frame(tab_host)
+            settings_tab = ttk.Frame(tab_host)
+            notes_tab = ttk.Frame(tab_host)
+            self._tab_frames = {
+                "overview": overview_tab,
+                "settings": settings_tab,
+                "notes": notes_tab,
+            }
+            self._tab_buttons: dict[str, RoundedButton] = {}
+
+            for key, label in (("overview", "Overview & Log"), ("settings", "Game Settings"), ("notes", "Release Notes")):
+                btn = RoundedButton(
+                    tab_bar,
+                    text=label,
+                    command=lambda k=key: self._select_tab(k),
+                    bg_parent=CARD,
+                    padx=16,
+                    height=30,
+                    radius=7,
+                )
+                btn.pack(side="left", padx=2)
+                self._tab_buttons[key] = btn
+
+            self._select_tab("notes" if self.from_game else "overview")
 
             self._build_settings_tab(settings_tab)
 
@@ -672,8 +698,8 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             shortcut_bar = tk.Frame(status_card, bg=CARD)
             shortcut_bar.grid(row=0, column=2, rowspan=4, sticky="e", padx=(16, 0))
             status_card.columnconfigure(1, weight=1)
-            RoundedButton(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option, bg_parent=CARD, width=210, height=30).pack(fill="x", pady=(0, 6))
-            RoundedButton(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut, bg_parent=CARD, width=210, height=30).pack(fill="x")
+            RoundedButton(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option, bg_parent=CARD, width=240, height=30).pack(fill="x", pady=(0, 6))
+            RoundedButton(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut, bg_parent=CARD, width=240, height=30).pack(fill="x")
 
             # Live log
             log_frame = tk.Frame(overview_tab, bg="#0d1117", highlightbackground=CARD_BORDER, highlightthickness=1)
@@ -732,6 +758,15 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             t.tag_configure("md_bullet_sub", foreground="#64748b")
             t.tag_configure("md_li", lmargin1=10, lmargin2=28, foreground="#cbd5e1")
             t.tag_configure("md_li_sub", lmargin1=10, lmargin2=46, foreground="#cbd5e1")
+
+        def _select_tab(self, active_key: str) -> None:
+            for key, frame in self._tab_frames.items():
+                if key == active_key:
+                    frame.pack(fill="both", expand=True)
+                else:
+                    frame.pack_forget()
+            for key, btn in self._tab_buttons.items():
+                btn.set_primary(key == active_key)
 
         def _append_log(self, line: str) -> None:
             self.log_text.configure(state="normal")
