@@ -39,6 +39,7 @@ See [SECURITY.md](SECURITY.md) for what it touches on your computer (short versi
 
 Run `ois_launcher.py` (or `launch_patcher_linux.sh` on Linux / `launch_patcher_windows.bat` on Windows) for a cross-platform GUI that checks GitHub for updates, edits `ObjectsInSpace/objectsinspace.cfg` before launch, streams `DebugLog_Game.txt` with automatic crash-report prompts, and previews [CHANGELOG.md](CHANGELOG.md).
 
+- **Installation Video Guide:** [Watch / download `docs/ois_patcher_install_guide.mp4`](docs/ois_patcher_install_guide.mp4) (1m 20s walkthrough covering Python setup, patching, Steam launch integration, and live logs).
 - **Launch from Steam automatically:** In Steam → **Objects in Space** → **Properties** → **Launch Options**, paste (or click **Copy Steam Launch Option** in the launcher):
   - **Linux:** `"/path/to/ois-patcher/launch_patcher_linux.sh" %command%`
   - **Windows:** `"C:\path\to\ois-patcher\launch_patcher_windows.bat" %command%`
