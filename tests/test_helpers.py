@@ -258,6 +258,43 @@ class ExePatchTests(unittest.TestCase):
         self.assertEqual(cursor, 0)
         self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 1)
 
+    def test_fix_version_notes_replaces_and_skips_on_mismatch(self):
+        class FakeSection:
+            VirtualAddress = 0x200000
+            Misc_VirtualSize = 0x30000
+            SizeOfRawData = 0x30000
+            PointerToRawData = 0x200000
+
+        class FakePE:
+            sections = [FakeSection()]
+
+        ois_patcher.FIXES_APPLIED.clear()
+        ois_patcher.FIXES_SKIPPED.clear()
+        buf = bytearray(0x230000)
+        off = 0x617BD8 - 0x400000
+        fmt_off = 0x618050 - 0x400000
+        prefix = b"`%Version 1.0.8\n\n`%Linux\n"
+        fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
+        buf[off:off + len(prefix)] = prefix
+        buf[fmt_off:fmt_off + len(fmt_prefix)] = fmt_prefix
+
+        cursor = ois_patcher.fix_version_notes(buf, FakePE(), 0, 0, 0)
+        self.assertEqual(cursor, 0)
+        self.assertEqual(len(ois_patcher.FIXES_APPLIED), 1)
+        self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 0)
+        slot = buf[off:off + ois_patcher.VERSION_NOTES_SLOT_SIZE]
+        self.assertTrue(slot.startswith(f"`%ois-patcher v{ois_patcher.PATCHER_VERSION}".encode("ascii")))
+        self.assertTrue(slot.endswith(b"\x00"))
+        fmt_slot = buf[fmt_off:fmt_off + ois_patcher.VERSION_NOTES_FMT_SLOT_SIZE]
+        self.assertIn(b"github.com/l33way/ois-patcher", fmt_slot)
+        self.assertNotIn(b"flatearthgames", fmt_slot)
+        self.assertNotIn(b"objectsgame.com", fmt_slot)
+        self.assertTrue(fmt_slot.endswith(b"\x00"))
+
+        cursor = ois_patcher.fix_version_notes(buf, FakePE(), 0, 0, 0)
+        self.assertEqual(cursor, 0)
+        self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 1)
+
 
 class VersionTests(unittest.TestCase):
     def test_dev_versions_sort_before_their_release(self):
@@ -275,6 +312,55 @@ class VersionTests(unittest.TestCase):
     def test_dev_version_parser_rejects_unknown_formats(self):
         self.assertIsNone(ois_patcher.parse_version("0.4.3_dev"))
         self.assertIsNone(ois_patcher.parse_version("0.4"))
+
+
+class LauncherTests(unittest.TestCase):
+    def test_parse_github_repo_variants(self):
+        import ois_launcher
+        self.assertEqual(
+            ois_launcher.parse_github_repo("https://github.com/Voidless7125/ois-patcher.git"),
+            "Voidless7125/ois-patcher",
+        )
+        self.assertEqual(
+            ois_launcher.parse_github_repo("git@github.com:l33way/ois-patcher.git"),
+            "l33way/ois-patcher",
+        )
+        self.assertIsNone(ois_launcher.parse_github_repo(""))
+
+    def test_compare_versions_and_launch_command(self):
+        import ois_launcher
+        self.assertEqual(ois_launcher.compare_versions("0.4.3", "v0.4.4"), -1)
+        self.assertEqual(ois_launcher.compare_versions("0.4.3", "v0.4.3"), 0)
+        self.assertEqual(ois_launcher.compare_versions("0.4.4", "0.4.3"), 1)
+
+        steam_linux = Path("/home/user/.local/share/Steam/steamapps/common/Objects in Space")
+        cmd_lin, _ = ois_launcher.launch_game_command(steam_linux, system="Linux")
+        self.assertEqual(cmd_lin, ["xdg-open", "steam://rungameid/824070"])
+
+        gog_linux = Path("/home/user/Games/Objects in Space")
+        cmd_gog, _ = ois_launcher.launch_game_command(gog_linux, system="Linux")
+        self.assertEqual(cmd_gog, ["wine", str(gog_linux / "ois.exe")])
+
+        win_dir = Path("C:/Games/Objects in Space")
+        cmd_win, _ = ois_launcher.launch_game_command(win_dir, system="Windows")
+        self.assertEqual(cmd_win, [str(win_dir / "ois.exe")])
+
+    def test_parse_inline_markdown(self):
+        import ois_launcher
+        tokens = ois_launcher.parse_inline_markdown(
+            "**Bold** `code` and [Issue #39](https://github.com/l33way/ois-patcher/issues/39)!"
+        )
+        self.assertEqual(
+            tokens,
+            [
+                ("bold", "Bold", None),
+                ("text", " ", None),
+                ("code", "code", None),
+                ("text", " and ", None),
+                ("link", "Issue #39", "https://github.com/l33way/ois-patcher/issues/39"),
+                ("text", "!", None),
+            ],
+        )
 
 
 class ToolScriptTests(unittest.TestCase):

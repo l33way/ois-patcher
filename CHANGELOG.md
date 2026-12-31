@@ -34,12 +34,14 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 - **Grey out Power/Connect while a module is open in Engineering** (`exe, client; Steam + GOG`) ([Issue #67](https://github.com/l33way/ois-patcher/issues/67)): `ShipData::checkPwrCurrentModuleOff` (`PWR_CURRENT_MODULE_OFF`) now checks that the front panel is closed and all 4 bolts are fastened, disabling the **Connect** button while open.
 - **Keep Two Sisters readable on the cluster nav screen** (`mod`) ([Issue #49](https://github.com/l33way/ois-patcher/issues/49)): Moved `Two Sisters` in `galaxy.txt` from `locationy=+100` to `+130` so its label clears the `Cur. Sect:` box.
 - **Match Engineering `SYS>` terminal size to Component Storage** (`mod`) ([Issue #52](https://github.com/l33way/ois-patcher/issues/52)): Updated `screen=terminal` on the Engineering monitor in `enceladus_engineering.txt`, `ceres3_engineering.txt`, and `proxima_engineering.txt` from `256x192` to `320x240` so tab icons stay the same size.
+- **Update main menu News notes** (`exe, client; Steam + GOG`): Replaced the vanilla `Version 1.0.8` main menu News text and dead Flat Earth Games links (`objects@flatearthgames.com.au` / `objectsgame.com`) with `ois-patcher` v0.4.3 release highlights and GitHub links (`fix_version_notes`).
 
 #### 0.4.3 — Patcher, Tests & Tooling
 
+- **Add cross-platform GUI launcher (`ois_launcher.py`)** (`launcher`): Added a Python/Tkinter launcher (`launch_ois.sh` / `launch_ois.bat`) that checks GitHub for newer `ois-patcher` releases, shows install/mod/backup status, applies or restores patches, launches the game, and renders `CHANGELOG.md` in a Markdown preview tab (with `--from-game` support).
 - **Clarify code comments** (`patcher`): Minor changes to code comments.
 - **Warn before stopping a patch with Ctrl+C** (`patcher`): Cancellation now warns that changes may not have been applied correctly and recommends rerunning the patcher.
-- **Expand unit tests** (`tests`) ([Issue #76](https://github.com/l33way/ois-patcher/issues/76), [Issue #77](https://github.com/l33way/ois-patcher/issues/77)): Added tests for the depot fixes, module config rules (`lowpoweruse` exclusion, slot counts, component types, `boost` `AK-XTA-40`, `kijd10`), missing module emails, engineering tab sizes, and `fix_brand_new_config_label`.
+- **Expand unit tests** (`tests`) ([Issue #76](https://github.com/l33way/ois-patcher/issues/76), [Issue #77](https://github.com/l33way/ois-patcher/issues/77)): Added tests for the depot fixes, module config rules (`lowpoweruse` exclusion, slot counts, component types, `boost` `AK-XTA-40`, `kijd10`), missing module emails, engineering tab sizes, `fix_brand_new_config_label`, `fix_version_notes`, and `ois_launcher`.
 - **Clean up static type-check errors** (`developer tooling`): Fixed errors across tests and tools, including optional PE metadata guards and optional-tool imports.
 
 ### [0.4.2] - 2026-11-18

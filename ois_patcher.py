@@ -3474,6 +3474,77 @@ def fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor):
 
 
 # ============================================================
+# Fix: replace Main Menu "News" 1.0.8 build notes with ois-patcher notes.
+#
+# assets/ui_mainmenu.txt renders VERSION_NOTES, which points to a 1139-byte (+ NUL = 1140)
+# string in .rdata (Steam 0x617bd8 / GOG 0x616a68) referenced at 0x4edb04 / 0x4edad4.
+# ============================================================
+
+VERSION_NOTES_SLOT_SIZE = 1140
+VERSION_NOTES_FMT_SLOT_SIZE = 420
+
+
+def build_version_notes_text(version: str = PATCHER_VERSION) -> bytes:
+    """Format in-game Main Menu News text using OIS color codes (`%, `7)."""
+    text = (
+        f"`%ois-patcher v{version}\n\n"
+        "`%Latest Fixes\n"
+        "`7 - EMCON deactivation now restores IFF if active before\n"
+        "`7 - Docking with an open disconnected module keeps it off\n"
+        "`7 - Connecting an open external module now shows a warning\n"
+        "`7 - News highlights the first article on first open\n"
+        "`7 - Helm Dock Con buttons appear on first boarding\n"
+        "`7 - Storage tabs align; Two Sisters label fits on Nav\n"
+        "`7 - Module configs, emails and Brand New -> Basic fixes\n\n"
+        "`%Launcher and Updates\n"
+        "`7Run ois_launcher.py for update checks and full changelog"
+    )
+    encoded = text.encode("ascii")
+    assert len(encoded) < VERSION_NOTES_SLOT_SIZE, (
+        f"VERSION_NOTES text too long ({len(encoded)} >= {VERSION_NOTES_SLOT_SIZE})"
+    )
+    return encoded.ljust(VERSION_NOTES_SLOT_SIZE, b"\x00")
+
+
+def build_version_notes_format() -> bytes:
+    """Format the outer News welcome/links wrapper (%s = VERSION_NOTES_TEXT)."""
+    text = (
+        "`7Objects in Space - Unofficial Bugfix Patch\n\n"
+        "`7Report bugs, view changelog, or get updates on GitHub:\n"
+        "`%%github.com/l33way/ois-patcher`7\n"
+        "`%%github.com/Voidless7125/ois-patcher`7\n\n"
+        "%s\n\n"
+        "`7Thanks for playing - and happy flying!"
+    )
+    encoded = text.encode("ascii")
+    assert len(encoded) < VERSION_NOTES_FMT_SLOT_SIZE, (
+        f"VERSION_NOTES format too long ({len(encoded)} >= {VERSION_NOTES_FMT_SLOT_SIZE})"
+    )
+    return encoded.ljust(VERSION_NOTES_FMT_SLOT_SIZE, b"\x00")
+
+
+def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = f"Main menu News notes: 'Version 1.0.8' -> 'ois-patcher v{PATCHER_VERSION}'"
+    va = 0x00617BD8
+    fmt_va = 0x00618050
+    old_prefix = b"`%Version 1.0.8\n\n`%Linux\n"
+    old_fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
+    if (verify_site(data, pe, va, old_prefix, f"{label} (body)") is None
+            or verify_site(data, pe, fmt_va, old_fmt_prefix, f"{label} (header)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+    new_blob = build_version_notes_text(PATCHER_VERSION)
+    new_fmt = build_version_notes_format()
+    off = _checked_offset(pe, va)
+    fmt_off = _checked_offset(pe, fmt_va)
+    data[off:off + len(new_blob)] = new_blob
+    data[fmt_off:fmt_off + len(new_fmt)] = new_fmt
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor
+
+
+# ============================================================
 # Fix: turning off EMCON restores IFF if it was active before EMCON (Issue #39).
 #
 # ShipInterface::doActiveEMCONMode clears SystemManager::iffActive (byte [esi+0x40]+0x34) without saving
@@ -5323,6 +5394,7 @@ def main():
     cave_cursor = fix_depot_hail(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
