@@ -274,13 +274,15 @@ class ExePatchTests(unittest.TestCase):
         buf = bytearray(0x240000)
         off = 0x617BD8 - 0x400000
         fmt_off = 0x618050 - 0x400000
-        btn_off = 0x52A8F7 - 0x400000
+        btn_len_off = 0x5299D3 - 0x400000
+        btn_off = 0x5299E3 - 0x400000
         cave_off = 0x235000
         cave_va = 0x400000 + cave_off
         prefix = b"`%Version 1.0.8\n\n`%Linux\n"
         fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
         buf[off:off + len(prefix)] = prefix
         buf[fmt_off:fmt_off + len(fmt_prefix)] = fmt_prefix
+        buf[btn_len_off:btn_len_off + 2] = b"\x6A\x04"
         buf[btn_off:btn_off + 5] = b"\x68\x94\x0D\x62\x00"
 
         cursor = ois_patcher.fix_version_notes(buf, FakePE(), cave_va, cave_off, 0)

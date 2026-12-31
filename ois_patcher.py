@@ -3528,13 +3528,15 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
     label = f"Main menu News notes: 'Version 1.0.8' -> 'ois-patcher v{PATCHER_VERSION}'"
     va = 0x00617BD8
     fmt_va = 0x00618050
-    btn_va = 0x0052A8F7
+    btn_len_va = 0x005299D3
+    btn_va = 0x005299E3
     btn_str_va = 0x00620D94
     old_prefix = b"`%Version 1.0.8\n\n`%Linux\n"
     old_fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
     old_btn_bytes = b"\x68" + struct.pack("<I", btn_str_va)
     if (verify_site(data, pe, va, old_prefix, f"{label} (body)") is None
             or verify_site(data, pe, fmt_va, old_fmt_prefix, f"{label} (header)") is None
+            or verify_site(data, pe, btn_len_va, b"\x6A\x04", f"{label} (button len)") is None
             or verify_site(data, pe, btn_va, old_btn_bytes, f"{label} (button)") is None):
         FIXES_SKIPPED.append(label)
         return cave_cursor
@@ -3543,11 +3545,13 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
     new_btn_label = b"News [NEW!]\x00"
     off = _checked_offset(pe, va)
     fmt_off = _checked_offset(pe, fmt_va)
+    btn_len_off = _checked_offset(pe, btn_len_va)
     btn_off = _checked_offset(pe, btn_va)
     cave_str_va = ptch_va + cave_cursor
     data[off:off + len(new_blob)] = new_blob
     data[fmt_off:fmt_off + len(new_fmt)] = new_fmt
     data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(new_btn_label)] = new_btn_label
+    data[btn_len_off:btn_len_off + 2] = b"\x6A" + bytes([len(new_btn_label) - 1])
     data[btn_off:btn_off + 5] = b"\x68" + struct.pack("<I", cave_str_va)
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3557,7 +3561,8 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
 def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
     """Rename Main Menu Options to 'Options [NEW!]' and wire up SKIP_INTRO / ALWAYS_SHOW_MENU / ALTERNATE_TEXT."""
     label = "Options menu: 'Options [NEW!]' + Skip Intro / Always Show Menu / Alt Text toggles"
-    btn_va = 0x0052A634
+    btn_len_va = 0x00529B47
+    btn_va = 0x00529B57
     btn_str_va = 0x00620D78
     str_hook_va = 0x004DCE85
     str_loop_va = 0x004DCE50
@@ -3572,7 +3577,8 @@ def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
     old_btn = b"\x68" + struct.pack("<I", btn_str_va)
     old_str_hook = bytes.fromhex("83fe437cc633f6")
     old_bool_hook = b"\x49\x83\xF9\x41\x0F\x87" + struct.pack("<i", bool_default_va - (bool_hook_va + 10))
-    if (verify_site(data, pe, btn_va, old_btn, f"{label} (button)") is None
+    if (verify_site(data, pe, btn_len_va, b"\x6A\x07", f"{label} (button len)") is None
+            or verify_site(data, pe, btn_va, old_btn, f"{label} (button)") is None
             or verify_site(data, pe, str_hook_va, old_str_hook, f"{label} (str_to_id)") is None
             or verify_site(data, pe, bool_hook_va, old_bool_hook, f"{label} (get_bool_ptr)") is None):
         FIXES_SKIPPED.append(label)
@@ -3634,9 +3640,11 @@ def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
 
     data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
 
+    btn_len_off = _checked_offset(pe, btn_len_va)
     btn_off = _checked_offset(pe, btn_va)
     str_off = _checked_offset(pe, str_hook_va)
     bool_off = _checked_offset(pe, bool_hook_va)
+    data[btn_len_off:btn_len_off + 2] = b"\x6A\x0E"
     data[btn_off:btn_off + 5] = b"\x68" + struct.pack("<I", btn_label_va)
     data[str_off:str_off + 7] = b"\xE9" + struct.pack("<i", cave_str_va - (str_hook_va + 5)) + b"\x90\x90"
     data[bool_off:bool_off + 10] = b"\xE9" + struct.pack("<i", cave_bool_va - (bool_hook_va + 5)) + b"\x90" * 5
