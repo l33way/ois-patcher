@@ -3599,15 +3599,19 @@ def fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor):
 
     stub_va = ptch_va + cave_cursor
     # stub:
-    #   mov eax, [esi]
-    #   test eax, eax / jge ok
+    #   mov eax, [esi]          (currentNewsIndex; may be -1 or >= count if uninitialized/stale)
+    #   mov ecx, [esi+0x38]
+    #   sub ecx, [esi+0x34]
+    #   sar ecx, 2              (article count)
+    #   cmp eax, ecx            (unsigned: catches both < 0 and >= count)
+    #   jb ok
     #   xor eax, eax
     # ok:
     #   pop edx
     #   push eax
     #   lea eax, [ebp-0x4c]
     #   jmp edx
-    stub = bytes.fromhex("8B0685C07D0233C05A508D45B4FFE2")
+    stub = bytes.fromhex("8B068B4E382B4E34C1F9023BC1720233C05A508D45B4FFE2")
     blob = stub + b"\x90" * (-len(stub) % 4)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
 
