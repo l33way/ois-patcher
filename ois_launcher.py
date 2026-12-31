@@ -618,8 +618,8 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.from_game = from_game
             self.steam_cmd = list(steam_cmd) if steam_cmd else None
             self.root.title(f"Objects in Space — ois-patcher v{ois_patcher.PATCHER_VERSION}")
-            self.root.geometry("960x700")
-            self.root.minsize(860, 620)
+            self.root.geometry("1000x710")
+            self.root.minsize(880, 620)
             self.root.configure(bg=BG)
 
             repo_url = ois_patcher._detect_repo_url(HERE)
@@ -699,14 +699,21 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             ttk.Label(header, text="Objects in Space — Patcher Launcher", style="Title.TLabel").pack(side="left")
 
             badges = ttk.Frame(header)
-            badges.pack(side="right")
+            badges.pack(side="right", padx=(12, 0))
             ttk.Label(
                 badges,
-                text=f"Installed: v{ois_patcher.PATCHER_VERSION}",
+                text=f"Currently downloaded: v{ois_patcher.PATCHER_VERSION}",
                 foreground=ACCENT,
                 font=("TkDefaultFont", 10, "bold"),
             ).pack(anchor="e")
-            self.latest_label = ttk.Label(badges, textvariable=self.latest_var, foreground=MUTED)
+            self.latest_label = ttk.Label(
+                badges,
+                textvariable=self.latest_var,
+                foreground=MUTED,
+                font=("TkDefaultFont", 9),
+                wraplength=420,
+                justify="right",
+            )
             self.latest_label.pack(anchor="e")
 
             # Game directory bar
