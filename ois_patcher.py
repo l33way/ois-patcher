@@ -3579,6 +3579,94 @@ def fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, serv
     return cave_cursor + len(blob)
 
 
+# ============================================================
+# Fix: News list highlights the first article on initial open (Issue #47).
+#
+# EmailManager::showNews passes `this->currentNewsIndex` (`[esi]`, which starts at -1) as
+# TextEngine::showList's `selectedIndex` parameter.  When `selectedIndex == -1`, showList leaves
+# `TextEngine::selectedListItem` untouched (-1), so no star marker appears and Enter errors out.
+# Clamp negative `selectedIndex` to 0 so the first article is selected on initial open while
+# preserving the index when returning from reading a later article.  Client only.
+# ============================================================
+
+
+def fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "News list selects the first article on initial open"
+    SITE = 0x004B5823             # lea eax,[ebp-0x4c]; push dword ptr [esi]
+    if verify_site(data, pe, SITE, bytes.fromhex("8D45B4FF36"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    # stub:
+    #   mov eax, [esi]
+    #   test eax, eax / jge ok
+    #   xor eax, eax
+    # ok:
+    #   pop edx
+    #   push eax
+    #   lea eax, [ebp-0x4c]
+    #   jmp edx
+    stub = bytes.fromhex("8B0685C07D0233C05A508D45B4FFE2")
+    blob = stub + b"\x90" * (-len(stub) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 5] = b"\xE8" + struct.pack("<i", stub_va - (SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: disable/grey out Connect button while a module is open in Engineering (Issue #67).
+#
+# ShipData::checkPwrCurrentModuleOff (PWR_CURRENT_MODULE_OFF) only checked `[eax+0x63] == 0`
+# (disconnected), unlike checkEngModuleCanBeConnected which also requires the front panel
+# `[eax+0x1c] == 0` and all 4 bolts `[eax+0x1e..0x21] != 0`.  Checking those same conditions here
+# causes ui_generic.txt's existing `greyedbutton` (!PWR_CURRENT_MODULE_OFF) to disable Connect
+# whenever the module is open or unbolted.  Client only.
+# ============================================================
+
+
+def fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Power/Connect button stays greyed out while module is open in Engineering"
+    SITE = 0x004D3AD3             # cmp byte [eax+0x63], 0; sete bl; jmp 0x4d3ade
+    if verify_site(data, pe, SITE, bytes.fromhex("807863000F94C3EB02"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    # stub (eax = ShipModule*):
+    #   cmp byte [eax+0x63], 0 / jne off_fail
+    #   cmp byte [eax+0x1c], 0 / jne off_fail
+    #   xor ecx, ecx
+    # loop:
+    #   cmp byte [eax+ecx+0x1e], 0 / je off_fail
+    #   inc ecx / cmp ecx, 4 / jl loop
+    #   mov bl, 1 / jmp SITE + 9
+    # off_fail:
+    #   xor bl, bl / jmp SITE + 9
+    stub = bytearray()
+    stub += bytes.fromhex("80786300751C80781C00751633C9807C081E00740D4183F9047CF3B301")
+    stub += b"\xE9" + struct.pack("<i", (SITE + 9) - (stub_va + len(stub) + 5))
+    off_fail_off = len(stub)
+    stub += bytes.fromhex("32DB")
+    stub += b"\xE9" + struct.pack("<i", (SITE + 9) - (stub_va + len(stub) + 5))
+    assert stub[5] == off_fail_off - 6 and stub[11] == off_fail_off - 12 and stub[20] == off_fail_off - 21
+
+    blob = bytes(stub) + b"\x90" * (-len(stub) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 9] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90\x90\x90\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -5173,6 +5261,8 @@ def main():
     cave_cursor = fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor)
 
     # --- PLUGIN HOOK ---
     if gog:
