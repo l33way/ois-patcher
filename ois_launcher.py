@@ -14,7 +14,9 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -135,6 +137,33 @@ COMMON_RESOLUTIONS = [
 def resolve_cfg_path(game_dir: Path) -> Path:
     """Return the path to ObjectsInSpace/objectsinspace.cfg inside a game directory."""
     return game_dir / "ObjectsInSpace" / "objectsinspace.cfg"
+
+
+def detect_crash_in_log(text: str) -> bool:
+    """Return True if newly logged game output indicates a crash."""
+    lower = text.lower()
+    return (
+        "game crashed" in lower
+        or "exception_" in lower
+        or "symgetsymfromaddr64" in lower
+    )
+
+
+def build_crash_issue_url(repo_slug: str, excerpt: str, version: str | None = None) -> str:
+    """Build a pre-filled GitHub new-issue URL for a detected game crash."""
+    ver = version or ois_patcher.PATCHER_VERSION
+    title = f"[Crash]: Game crashed on ois-patcher v{ver}"
+    trimmed = excerpt.strip()[-2400:]
+    body = (
+        f"**ois-patcher version:** v{ver}\n"
+        f"**OS:** {platform.system()} {platform.release()}\n\n"
+        "### DebugLog_Game.txt excerpt\n"
+        "```\n"
+        f"{trimmed}\n"
+        "```\n"
+    )
+    params = urllib.parse.urlencode({"title": title, "body": body})
+    return f"https://github.com/{repo_slug}/issues/new?{params}"
 
 
 def read_game_config(cfg_path: Path) -> tuple[list[tuple[str, str]], dict[str, str]]:
@@ -501,7 +530,7 @@ def run_gui(from_game: bool = False) -> int:
                 ver = info["client_version"] or "legacy"
                 suffix = " (up to date)" if ver == ois_patcher.PATCHER_VERSION else f" (patcher is v{ois_patcher.PATCHER_VERSION})"
                 self.client_var.set(f"Patched v{ver}{suffix}")
-            elif info["client_state"] == ois_patcher.STATE_UNPATCHED:
+            elif info["client_state"] == "unpatched":
                 self.client_var.set("Vanilla (unpatched)")
             else:
                 self.client_var.set(str(info["client_state"]))
@@ -747,7 +776,17 @@ def run_gui(from_game: bool = False) -> int:
             self.refresh_status()
 
         def _apply_patch(self) -> None:
-            self._run_patcher_action(["--yes"], "Apply / Update Patch")
+            args = ["--yes"]
+            if (HERE / "OIS-Update").is_dir():
+                args.append("--dll-update")
+            else:
+                want_dll = messagebox.askyesno(
+                    "Game DLLs (OIS-Update)",
+                    "Also check/download updated game DLLs (OIS-Update)?\n\n"
+                    "Choose No to skip DLL updates and patch immediately.",
+                )
+                args.append("--dll-update" if want_dll else "--no-dll-update")
+            self._run_patcher_action(args, "Apply / Update Patch")
 
         def _restore_vanilla(self) -> None:
             if not messagebox.askyesno(
@@ -769,6 +808,69 @@ def run_gui(from_game: bool = False) -> int:
                 subprocess.Popen(cmd, cwd=str(cwd))
             except OSError as exc:
                 messagebox.showerror("Launch Failed", f"Could not start game:\n{exc}")
+                return
+            self._start_log_watcher(game_dir)
+
+        def _start_log_watcher(self, game_dir: Path) -> None:
+            log_path = game_dir / "ObjectsInSpace" / "log" / "DebugLog_Game.txt"
+            token = getattr(self, "_log_watch_token", 0) + 1
+            self._log_watch_token = token
+            launch_ts = time.time()
+
+            def worker() -> None:
+                # Wait up to 45s for the game to create/truncate DebugLog_Game.txt for this session.
+                deadline = launch_ts + 45.0
+                offset = 0
+                started = False
+                crash_prompted = False
+                recent_lines: list[str] = []
+
+                while getattr(self, "_log_watch_token", 0) == token:
+                    if not started:
+                        if log_path.is_file() and log_path.stat().st_mtime >= launch_ts - 2.0:
+                            started = True
+                            offset = 0
+                            self.root.after(0, lambda: self._append_log(f"[game] Streaming {log_path}\n"))
+                        elif time.time() > deadline:
+                            self.root.after(0, lambda: self._append_log("[game] Timed out waiting for DebugLog_Game.txt\n"))
+                            return
+                        else:
+                            time.sleep(0.5)
+                            continue
+
+                    try:
+                        size = log_path.stat().st_size
+                        if size < offset:
+                            offset = 0
+                        if size > offset:
+                            with log_path.open("r", encoding="utf-8", errors="replace") as fh:
+                                fh.seek(offset)
+                                chunk = fh.read()
+                                offset = fh.tell()
+                            if chunk:
+                                for ln in chunk.splitlines():
+                                    recent_lines.append(ln)
+                                if len(recent_lines) > 80:
+                                    recent_lines = recent_lines[-80:]
+                                self.root.after(0, lambda text=chunk: self._append_log(text))
+                                if not crash_prompted and detect_crash_in_log(chunk):
+                                    crash_prompted = True
+                                    excerpt = "\n".join(recent_lines[-60:])
+                                    self.root.after(0, lambda ex=excerpt: self._prompt_crash_report(ex))
+                    except OSError:
+                        pass
+                    time.sleep(0.6)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _prompt_crash_report(self, excerpt: str) -> None:
+            if messagebox.askyesno(
+                "Game Crash Detected",
+                "Objects in Space appears to have crashed (detected in DebugLog_Game.txt).\n\n"
+                "Open a pre-filled GitHub issue to report this crash?",
+            ):
+                url = build_crash_issue_url(self.repo_slug, excerpt, ois_patcher.PATCHER_VERSION)
+                webbrowser.open(url)
 
     root = tk.Tk()
     LauncherApp(root, from_game=from_game)

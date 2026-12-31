@@ -3528,7 +3528,7 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
     label = f"Main menu News notes: 'Version 1.0.8' -> 'ois-patcher v{PATCHER_VERSION}'"
     va = 0x00617BD8
     fmt_va = 0x00618050
-    btn_va = 0x005299E3
+    btn_va = 0x0052A8F7
     btn_str_va = 0x00620D94
     old_prefix = b"`%Version 1.0.8\n\n`%Linux\n"
     old_fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
@@ -3557,7 +3557,7 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
 def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
     """Rename Main Menu Options to 'Options [NEW!]' and wire up SKIP_INTRO / ALWAYS_SHOW_MENU / ALTERNATE_TEXT."""
     label = "Options menu: 'Options [NEW!]' + Skip Intro / Always Show Menu / Alt Text toggles"
-    btn_va = 0x00529B57
+    btn_va = 0x0052A634
     btn_str_va = 0x00620D78
     str_hook_va = 0x004DCE85
     str_loop_va = 0x004DCE50

@@ -274,7 +274,7 @@ class ExePatchTests(unittest.TestCase):
         buf = bytearray(0x240000)
         off = 0x617BD8 - 0x400000
         fmt_off = 0x618050 - 0x400000
-        btn_off = 0x5299E3 - 0x400000
+        btn_off = 0x52A8F7 - 0x400000
         cave_off = 0x235000
         cave_va = 0x400000 + cave_off
         prefix = b"`%Version 1.0.8\n\n`%Linux\n"
@@ -403,6 +403,16 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("checkbox=188,141,112,12,ALWAYS_SHOW_MENU", out)
         self.assertIn("checkbox=188,169,112,12,ALTERNATE_TEXT", out)
         self.assertIn("textbox=64,183,96,MULTI_NAME,12,SUBMENU_OPTIONS", out)
+
+    def test_crash_detection_and_issue_url(self):
+        import ois_launcher
+
+        self.assertTrue(ois_launcher.detect_crash_in_log("ERROR: Game crashed!"))
+        self.assertTrue(ois_launcher.detect_crash_in_log("SymGetSymFromAddr64 failed"))
+        self.assertFalse(ois_launcher.detect_crash_in_log("Loading sector Leo..."))
+        url = ois_launcher.build_crash_issue_url("Voidless7125/ois-patcher", "Game crashed at 00465ABD", "0.4.3")
+        self.assertTrue(url.startswith("https://github.com/Voidless7125/ois-patcher/issues/new?"))
+        self.assertIn("00465ABD", url)
 
 
 class ToolScriptTests(unittest.TestCase):
