@@ -416,6 +416,31 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(url.startswith("https://github.com/Voidless7125/ois-patcher/issues/new?"))
         self.assertIn("00465ABD", url)
 
+    def test_steam_wrapper_and_desktop_shortcut(self):
+        import tempfile
+        import ois_launcher
+
+        from_game, steam_cmd = ois_launcher.parse_cli_args(["--from-game"])
+        self.assertTrue(from_game)
+        self.assertIsNone(steam_cmd)
+
+        from_game2, steam_cmd2 = ois_launcher.parse_cli_args(["--steam-cmd", "/usr/bin/proton", "run", "ois.exe"])
+        self.assertFalse(from_game2)
+        self.assertEqual(steam_cmd2, ["/usr/bin/proton", "run", "ois.exe"])
+
+        cmd, _ = ois_launcher.launch_game_command(Path("/tmp/game"), steam_cmd=steam_cmd2)
+        self.assertEqual(cmd, ["/usr/bin/proton", "run", "ois.exe"])
+
+        opt_lin = ois_launcher.format_steam_launch_option(Path("/tmp/ois-patcher"), system="Linux")
+        self.assertEqual(opt_lin, '"/tmp/ois-patcher/launch_ois.sh" %command%')
+        opt_win = ois_launcher.format_steam_launch_option(Path("C:/ois-patcher"), system="Windows")
+        self.assertTrue(opt_win.endswith('launch_ois.bat" %command%'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            desk = ois_launcher.create_desktop_shortcut(Path(tmp), system="Linux")
+            self.assertTrue(desk.is_file())
+            self.assertIn("Exec=", desk.read_text(encoding="utf-8"))
+
 
 class ToolScriptTests(unittest.TestCase):
     def _assert_script_succeeds(self, relative_path):

@@ -107,8 +107,67 @@ def fetch_latest_release(repo_slug: str = DEFAULT_REPO_SLUG, timeout: float = 6.
     }
 
 
-def launch_game_command(game_dir: Path, system: str | None = None) -> tuple[list[str], Path]:
+def parse_cli_args(argv: list[str] | None = None) -> tuple[bool, list[str] | None]:
+    """Parse launcher CLI flags (--from-game, --steam-cmd <cmd...>)."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    from_game = False
+    steam_cmd: list[str] | None = None
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        if arg == "--from-game":
+            from_game = True
+            idx += 1
+        elif arg == "--steam-cmd":
+            rest = args[idx + 1:]
+            steam_cmd = rest if rest else None
+            break
+        else:
+            idx += 1
+    return from_game, steam_cmd
+
+
+def format_steam_launch_option(launcher_dir: Path | None = None, system: str | None = None) -> str:
+    """Return the Steam Launch Options string to wrap %command% with ois_launcher."""
+    base = launcher_dir or HERE
+    os_name = system or platform.system()
+    script = base / ("launch_ois.bat" if os_name == "Windows" else "launch_ois.sh")
+    return f'"{script}" %command%'
+
+
+def create_desktop_shortcut(desktop_dir: Path | None = None, system: str | None = None) -> Path:
+    """Create a desktop shortcut to launch ois_launcher.py cleanly on Linux or Windows."""
+    os_name = system or platform.system()
+    dest_dir = desktop_dir or (Path.home() / "Desktop")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if os_name == "Windows":
+        shortcut = dest_dir / "Objects in Space Launcher.bat"
+        shortcut.write_text(f'@echo off\r\ncall "{HERE / "launch_ois.bat"}"\r\n', encoding="utf-8")
+        return shortcut
+    shortcut = dest_dir / "ois-patcher-launcher.desktop"
+    content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Objects in Space Launcher\n"
+        "Comment=Launch Objects in Space with ois-patcher\n"
+        f"Exec=\"{HERE / 'launch_ois.sh'}\"\n"
+        f"Path={HERE}\n"
+        "Terminal=false\n"
+        "Categories=Game;\n"
+    )
+    shortcut.write_text(content, encoding="utf-8")
+    shortcut.chmod(0o755)
+    return shortcut
+
+
+def launch_game_command(
+    game_dir: Path,
+    system: str | None = None,
+    steam_cmd: list[str] | None = None,
+) -> tuple[list[str], Path]:
     """Build the OS-appropriate command to launch Objects in Space."""
+    if steam_cmd:
+        return list(steam_cmd), game_dir
     os_name = system or platform.system()
     exe = game_dir / "ois.exe"
     if os_name == "Windows":
@@ -310,7 +369,7 @@ def render_markdown_to_text(widget, md_text: str, link_counter: list[int] | None
     widget.configure(state="disabled")
 
 
-def run_gui(from_game: bool = False) -> int:
+def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
     """Launch the tkinter GUI."""
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -326,9 +385,10 @@ def run_gui(from_game: bool = False) -> int:
     ERR = "#f87171"
 
     class LauncherApp:
-        def __init__(self, root: tk.Tk, from_game: bool = False) -> None:
+        def __init__(self, root: tk.Tk, from_game: bool = False, steam_cmd: list[str] | None = None) -> None:
             self.root = root
             self.from_game = from_game
+            self.steam_cmd = list(steam_cmd) if steam_cmd else None
             self.root.title(f"Objects in Space — ois-patcher v{ois_patcher.PATCHER_VERSION}")
             self.root.geometry("820x620")
             self.root.minsize(720, 520)
@@ -452,6 +512,12 @@ def run_gui(from_game: bool = False) -> int:
             for idx, (label, var) in enumerate(rows):
                 ttk.Label(status_card, text=label, style="Muted.TLabel").grid(row=idx, column=0, sticky="w", padx=(0, 16), pady=2)
                 ttk.Label(status_card, textvariable=var, style="Card.TLabel").grid(row=idx, column=1, sticky="w", pady=2)
+
+            shortcut_bar = ttk.Frame(status_card, style="Card.TFrame")
+            shortcut_bar.grid(row=0, column=2, rowspan=4, sticky="e", padx=(16, 0))
+            status_card.columnconfigure(1, weight=1)
+            ttk.Button(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option).pack(fill="x", pady=(0, 6))
+            ttk.Button(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut).pack(fill="x")
 
             # Live log
             self.log_text = tk.Text(
@@ -802,7 +868,7 @@ def run_gui(from_game: bool = False) -> int:
                 messagebox.showerror("Missing Folder", "Please select your Objects in Space folder first.")
                 return
             game_dir = Path(raw)
-            cmd, cwd = launch_game_command(game_dir)
+            cmd, cwd = launch_game_command(game_dir, steam_cmd=self.steam_cmd)
             self._append_log(f"\n[launch] Running: {' '.join(cmd)}\n")
             try:
                 subprocess.Popen(cmd, cwd=str(cwd))
@@ -810,6 +876,28 @@ def run_gui(from_game: bool = False) -> int:
                 messagebox.showerror("Launch Failed", f"Could not start game:\n{exc}")
                 return
             self._start_log_watcher(game_dir)
+
+        def _copy_steam_option(self) -> None:
+            opt = format_steam_launch_option(HERE)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(opt)
+            self._append_log(f"\n[steam] Copied Steam Launch Option:\n  {opt}\n")
+            messagebox.showinfo(
+                "Steam Launch Option Copied",
+                "Copied to clipboard:\n\n"
+                f"{opt}\n\n"
+                "Paste this into Steam -> Objects in Space -> Properties -> Launch Options "
+                "to open this launcher when clicking Play in Steam.",
+            )
+
+        def _create_shortcut(self) -> None:
+            try:
+                path = create_desktop_shortcut()
+            except OSError as exc:
+                messagebox.showerror("Shortcut Failed", f"Could not create desktop shortcut:\n{exc}")
+                return
+            self._append_log(f"\n[shortcut] Created {path}\n")
+            messagebox.showinfo("Desktop Shortcut Created", f"Created desktop shortcut:\n{path}")
 
         def _start_log_watcher(self, game_dir: Path) -> None:
             log_path = game_dir / "ObjectsInSpace" / "log" / "DebugLog_Game.txt"
@@ -873,15 +961,14 @@ def run_gui(from_game: bool = False) -> int:
                 webbrowser.open(url)
 
     root = tk.Tk()
-    LauncherApp(root, from_game=from_game)
+    LauncherApp(root, from_game=from_game, steam_cmd=steam_cmd)
     root.mainloop()
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    from_game = "--from-game" in args
-    return run_gui(from_game=from_game)
+    from_game, steam_cmd = parse_cli_args(argv)
+    return run_gui(from_game=from_game, steam_cmd=steam_cmd)
 
 
 if __name__ == "__main__":
