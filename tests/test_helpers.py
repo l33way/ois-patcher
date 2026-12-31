@@ -284,7 +284,7 @@ class ExePatchTests(unittest.TestCase):
         buf[btn_off:btn_off + 5] = b"\x68\x94\x0D\x62\x00"
 
         cursor = ois_patcher.fix_version_notes(buf, FakePE(), cave_va, cave_off, 0)
-        self.assertEqual(cursor, len(b"News [NEW]\x00"))
+        self.assertEqual(cursor, len(b"News [NEW!]\x00"))
         self.assertEqual(len(ois_patcher.FIXES_APPLIED), 1)
         self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 0)
         slot = buf[off:off + ois_patcher.VERSION_NOTES_SLOT_SIZE]
@@ -296,7 +296,7 @@ class ExePatchTests(unittest.TestCase):
         self.assertNotIn(b"flatearthgames", fmt_slot)
         self.assertNotIn(b"objectsgame.com", fmt_slot)
         self.assertTrue(fmt_slot.endswith(b"\x00"))
-        self.assertEqual(buf[cave_off:cave_off + cursor], b"News [NEW]\x00")
+        self.assertEqual(buf[cave_off:cave_off + cursor], b"News [NEW!]\x00")
         self.assertEqual(buf[btn_off:btn_off + 5], b"\x68" + int.to_bytes(cave_va, 4, "little"))
 
         cursor2 = ois_patcher.fix_version_notes(buf, FakePE(), cave_va, cave_off, cursor)
@@ -369,6 +369,35 @@ class LauncherTests(unittest.TestCase):
                 ("text", "!", None),
             ],
         )
+
+    def test_read_write_game_config(self):
+        import tempfile
+        import ois_launcher
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "ObjectsInSpace" / "objectsinspace.cfg"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_bytes(b"resolution=1920x1080\r\nname=cerespilot\r\nskipintro=false\r\n")
+            ois_launcher.write_game_config(cfg, {"resolution": "2560x1600", "name": "ace", "sendanalytics": "false"})
+            _, vals = ois_launcher.read_game_config(cfg)
+            self.assertEqual(vals["resolution"], "2560x1600")
+            self.assertEqual(vals["name"], "ace")
+            self.assertEqual(vals["skipintro"], "false")
+            self.assertEqual(vals["sendanalytics"], "false")
+
+    def test_mainmenu_removes_send_analytics(self):
+        src = (
+            "    checkbox=24,127,96,12,SEND_ANALYTICS,`7Send Analytics,SUBMENU_OPTIONS\n"
+            "    checkbox=24,141,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
+            "    checkbox=24,155,96,12,NO_CAMERA_MOTION,`7Turn off camera motion,SUBMENU_OPTIONS\n"
+            "    checkbox=24,169,96,12,USE_SCROLL_WHEEL,`7Use scroll wheel to zoom out of monitors,SUBMENU_OPTIONS\n"
+            "    checkbox=24,183,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n"
+        )
+        out = apply_data_fixes._apply_line_fixes(src, apply_data_fixes.FIXES["ui_mainmenu.txt"])
+        self.assertIsNotNone(out)
+        self.assertNotIn("SEND_ANALYTICS", out)
+        self.assertIn("checkbox=24,127,96,12,KEY_SOUNDS", out)
+        self.assertIn("checkbox=24,169,96,12,TOOLTIPS", out)
 
 
 class ToolScriptTests(unittest.TestCase):

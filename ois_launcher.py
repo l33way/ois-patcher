@@ -118,6 +118,65 @@ def launch_game_command(game_dir: Path, system: str | None = None) -> tuple[list
     return ["wine", str(exe)], game_dir
 
 
+COMMON_RESOLUTIONS = [
+    "1280x720",
+    "1280x800",
+    "1366x768",
+    "1600x900",
+    "1920x1080",
+    "1920x1200",
+    "2560x1440",
+    "2560x1600",
+    "3440x1440",
+    "3840x2160",
+]
+
+
+def resolve_cfg_path(game_dir: Path) -> Path:
+    """Return the path to ObjectsInSpace/objectsinspace.cfg inside a game directory."""
+    return game_dir / "ObjectsInSpace" / "objectsinspace.cfg"
+
+
+def read_game_config(cfg_path: Path) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """Read key=value entries from objectsinspace.cfg, preserving order."""
+    entries: list[tuple[str, str]] = []
+    values: dict[str, str] = {}
+    if not cfg_path.is_file():
+        return entries, values
+    for raw in cfg_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        entries.append((key, val))
+        values[key] = val
+    return entries, values
+
+
+def write_game_config(cfg_path: Path, updates: dict[str, str]) -> Path:
+    """Update objectsinspace.cfg in place while preserving existing keys and CRLF endings."""
+    entries, _ = read_game_config(cfg_path)
+    remaining = dict(updates)
+    out_lines: list[str] = []
+    seen: set[str] = set()
+    for key, val in entries:
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in remaining:
+            out_lines.append(f"{key}={remaining.pop(key)}")
+        else:
+            out_lines.append(f"{key}={val}")
+    for key, val in remaining.items():
+        if key not in seen:
+            out_lines.append(f"{key}={val}")
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_bytes(("\r\n".join(out_lines) + "\r\n").encode("utf-8"))
+    return cfg_path
+
+
 def load_changelog_text(max_chars: int = 36000) -> str:
     """Read local CHANGELOG.md for display in the Release Notes tab."""
     changelog = HERE / "CHANGELOG.md"
@@ -342,11 +401,15 @@ def run_gui(from_game: bool = False) -> int:
             nb.pack(fill="both", expand=True)
 
             overview_tab = ttk.Frame(nb, padding=(0, 10, 0, 0))
+            settings_tab = ttk.Frame(nb, padding=(0, 10, 0, 0))
             notes_tab = ttk.Frame(nb, padding=(0, 10, 0, 0))
             nb.add(overview_tab, text="Overview & Log")
+            nb.add(settings_tab, text="Game Settings")
             nb.add(notes_tab, text="Release Notes")
             if self.from_game:
                 nb.select(notes_tab)
+
+            self._build_settings_tab(settings_tab)
 
             # Status grid
             status_card = ttk.Frame(overview_tab, style="Card.TFrame", padding=12)
@@ -452,6 +515,150 @@ def run_gui(from_game: bool = False) -> int:
 
             self.mod_var.set("Installed" if info["mod_installed"] else "Not installed")
             self.backup_var.set("Present (ois.exe.original-backup)" if info["backup_exists"] else "Not created yet")
+            self._load_game_settings()
+
+        def _build_settings_tab(self, parent: ttk.Frame) -> None:
+            self.cfg_status_var = tk.StringVar(value="")
+            self.cfg_vars: dict[str, tk.Variable] = {
+                "resolution": tk.StringVar(value="1920x1080"),
+                "fullscreen": tk.BooleanVar(value=True),
+                "soundvolume": tk.StringVar(value="50"),
+                "musicvolume": tk.StringVar(value="50"),
+                "name": tk.StringVar(value="cerespilot"),
+                "keysounds": tk.BooleanVar(value=True),
+                "scrollwheel": tk.BooleanVar(value=True),
+                "nocameramotion": tk.BooleanVar(value=False),
+                "tooltips": tk.BooleanVar(value=True),
+                "skipintro": tk.BooleanVar(value=False),
+                "alwaysshowmenu": tk.BooleanVar(value=False),
+                "alternatetextrendering": tk.BooleanVar(value=False),
+                "hardware": tk.BooleanVar(value=False),
+                "hardwarecrlf": tk.BooleanVar(value=False),
+                "ignorecom12": tk.BooleanVar(value=True),
+                "multiplayerverbosedebug": tk.BooleanVar(value=False),
+            }
+
+            grid_wrap = ttk.Frame(parent)
+            grid_wrap.pack(fill="both", expand=True)
+            grid_wrap.columnconfigure(0, weight=1)
+            grid_wrap.columnconfigure(1, weight=1)
+
+            left = ttk.Frame(grid_wrap, style="Card.TFrame", padding=12)
+            left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+            right = ttk.Frame(grid_wrap, style="Card.TFrame", padding=12)
+            right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+
+            ttk.Label(left, text="Display & Audio", style="Card.TLabel", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+            ttk.Label(left, text="Resolution (WxH):", style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=3, padx=(0, 10))
+            res_box = ttk.Combobox(left, textvariable=self.cfg_vars["resolution"], values=COMMON_RESOLUTIONS, width=16)
+            res_box.grid(row=1, column=1, sticky="w", pady=3)
+
+            ttk.Label(left, text="Sound Volume (0-100):", style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=3, padx=(0, 10))
+            tk.Spinbox(left, from_=0, to=100, textvariable=self.cfg_vars["soundvolume"], width=8, bg=BG, fg=FG, buttonbackground=BORDER, relief="flat").grid(row=2, column=1, sticky="w", pady=3)
+
+            ttk.Label(left, text="Music Volume (0-100):", style="Muted.TLabel").grid(row=3, column=0, sticky="w", pady=3, padx=(0, 10))
+            tk.Spinbox(left, from_=0, to=100, textvariable=self.cfg_vars["musicvolume"], width=8, bg=BG, fg=FG, buttonbackground=BORDER, relief="flat").grid(row=3, column=1, sticky="w", pady=3)
+
+            left_checks = [
+                ("fullscreen", "Fullscreen"),
+                ("keysounds", "Keyboard Sounds"),
+                ("scrollwheel", "Scroll Wheel Zoom Out"),
+                ("nocameramotion", "Turn Off Camera Motion"),
+                ("tooltips", "Show Tooltips"),
+            ]
+            for idx, (key, text) in enumerate(left_checks, start=4):
+                tk.Checkbutton(
+                    left,
+                    text=text,
+                    variable=self.cfg_vars[key],
+                    bg=CARD,
+                    fg=FG,
+                    selectcolor=BG,
+                    activebackground=CARD,
+                    activeforeground=FG,
+                    highlightthickness=0,
+                ).grid(row=idx, column=0, columnspan=2, sticky="w", pady=2)
+
+            ttk.Label(right, text="Player, Startup & Hardware", style="Card.TLabel", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+            ttk.Label(right, text="Default Pilot / LAN Name:", style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=3, padx=(0, 10))
+            tk.Entry(right, textvariable=self.cfg_vars["name"], bg=BG, fg=FG, insertbackground=FG, relief="flat", highlightthickness=1, highlightbackground=BORDER, width=20).grid(row=1, column=1, sticky="w", pady=3, ipady=2)
+
+            right_checks = [
+                ("skipintro", "Skip Intro"),
+                ("alwaysshowmenu", "Always Show Menu"),
+                ("alternatetextrendering", "Alternate Text Rendering"),
+                ("hardware", "Hardware COM Port"),
+                ("hardwarecrlf", "Hardware CRLF"),
+                ("ignorecom12", "Ignore COM1 / COM2"),
+                ("multiplayerverbosedebug", "Multiplayer Verbose Debug"),
+            ]
+            for idx, (key, text) in enumerate(right_checks, start=2):
+                tk.Checkbutton(
+                    right,
+                    text=text,
+                    variable=self.cfg_vars[key],
+                    bg=CARD,
+                    fg=FG,
+                    selectcolor=BG,
+                    activebackground=CARD,
+                    activeforeground=FG,
+                    highlightthickness=0,
+                ).grid(row=idx, column=0, columnspan=2, sticky="w", pady=2)
+
+            bar = ttk.Frame(parent)
+            bar.pack(fill="x", pady=(10, 0))
+            ttk.Button(bar, text="Reload", command=self._load_game_settings).pack(side="left", padx=(0, 8))
+            ttk.Button(bar, text="Save Settings", style="Primary.TButton", command=self._save_game_settings).pack(side="left", padx=(0, 8))
+            if not self.from_game:
+                ttk.Button(bar, text="Save & Launch Game", command=self._save_and_launch).pack(side="left", padx=(0, 8))
+            ttk.Label(bar, textvariable=self.cfg_status_var, foreground=MUTED).pack(side="right")
+
+        def _load_game_settings(self) -> None:
+            raw = self.game_dir_var.get().strip()
+            if not raw:
+                return
+            cfg_path = resolve_cfg_path(Path(raw))
+            if not cfg_path.is_file():
+                self.cfg_status_var.set("objectsinspace.cfg not found yet (Save will create it)")
+                return
+            _, vals = read_game_config(cfg_path)
+            for key, var in self.cfg_vars.items():
+                if key not in vals:
+                    continue
+                if isinstance(var, tk.BooleanVar):
+                    var.set(vals[key].lower() == "true")
+                else:
+                    var.set(vals[key])
+            self.cfg_status_var.set(f"Loaded {cfg_path.name}")
+
+        def _save_game_settings(self) -> bool:
+            raw = self.game_dir_var.get().strip()
+            if not raw:
+                messagebox.showerror("Missing Folder", "Please select your Objects in Space folder first.")
+                return False
+            res = str(self.cfg_vars["resolution"].get()).strip().lower()
+            parts = res.split("x")
+            if len(parts) != 2 or not all(p.isdigit() and int(p) > 0 for p in parts):
+                messagebox.showerror("Invalid Resolution", "Resolution must look like WxH (for example 1920x1080).")
+                return False
+            updates: dict[str, str] = {}
+            for key, var in self.cfg_vars.items():
+                if isinstance(var, tk.BooleanVar):
+                    updates[key] = "true" if var.get() else "false"
+                elif key == "resolution":
+                    updates[key] = res
+                else:
+                    updates[key] = str(var.get()).strip()
+            # Keep dead telemetry disabled
+            updates["sendanalytics"] = "false"
+            cfg_path = write_game_config(resolve_cfg_path(Path(raw)), updates)
+            self.cfg_status_var.set(f"Saved {cfg_path.name}")
+            self._append_log(f"[settings] Saved {cfg_path}\n")
+            return True
+
+        def _save_and_launch(self) -> None:
+            if self._save_game_settings():
+                self._launch_game()
 
         def check_updates_async(self) -> None:
             self.latest_var.set("Checking GitHub releases...")

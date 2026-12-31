@@ -3540,7 +3540,7 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
         return cave_cursor
     new_blob = build_version_notes_text(PATCHER_VERSION)
     new_fmt = build_version_notes_format()
-    new_btn_label = b"News [NEW]\x00"
+    new_btn_label = b"News [NEW!]\x00"
     off = _checked_offset(pe, va)
     fmt_off = _checked_offset(pe, fmt_va)
     btn_off = _checked_offset(pe, btn_va)

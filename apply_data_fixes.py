@@ -470,6 +470,20 @@ FIXES = {
          "    tabname=Cargo\n    width=256\n    height=192\n",
          "    tabname=Cargo\n    width=256\n    height=192\n    linkto=helm\n"),
     ],
+    "ui_mainmenu.txt": [
+        # Remove the dead Send Analytics checkbox (sendanalytics has no network endpoint in ois.exe)
+        # and shift the 4 remaining checkboxes up by 14px to close the gap.
+        (1,
+         "    checkbox=24,127,96,12,SEND_ANALYTICS,`7Send Analytics,SUBMENU_OPTIONS\n"
+         "    checkbox=24,141,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
+         "    checkbox=24,155,96,12,NO_CAMERA_MOTION,`7Turn off camera motion,SUBMENU_OPTIONS\n"
+         "    checkbox=24,169,96,12,USE_SCROLL_WHEEL,`7Use scroll wheel to zoom out of monitors,SUBMENU_OPTIONS\n"
+         "    checkbox=24,183,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n",
+         "    checkbox=24,127,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
+         "    checkbox=24,141,96,12,NO_CAMERA_MOTION,`7Turn off camera motion,SUBMENU_OPTIONS\n"
+         "    checkbox=24,155,96,12,USE_SCROLL_WHEEL,`7Use scroll wheel to zoom out of monitors,SUBMENU_OPTIONS\n"
+         "    checkbox=24,169,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n"),
+    ],
 
 
     # BUG-032: the Comms Download / Sync terminal is a square (192x192)
