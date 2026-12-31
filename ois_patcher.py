@@ -3494,7 +3494,7 @@ def build_version_notes_text(version: str = PATCHER_VERSION) -> bytes:
         "`7 - Connecting an open external module now shows a warning\n"
         "`7 - News highlights the first article on first open\n"
         "`7 - Helm Dock Con buttons appear on first boarding\n"
-        "`7 - Storage tabs align; Two Sisters label fits on Nav\n"
+        "`7 - Engineering SYS> terminal matches Component Storage size\n"
         "`7 - Module configs, emails and Brand New -> Basic fixes\n\n"
         "`%Launcher and Updates\n"
         "`7Run ois_launcher.py for update checks and full changelog"
