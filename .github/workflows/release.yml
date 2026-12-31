@@ -32,8 +32,8 @@ jobs:
           raw="${{ steps.version.outputs.version }}"
           raw="${raw#v}"
           is_prerelease="false"
-          if echo "$raw" | grep -iqE '[-_ ]?pr[0-9]'; then
-            if echo "$raw" | grep -iqE '[-_ ]?pr1\.0$'; then
+          if echo "$raw" | grep -iqE '[-_ ]?pr[-_ ]?[0-9]'; then
+            if echo "$raw" | grep -iqE '[-_ ]?pr[-_ ]?1\.0$'; then
               is_prerelease="true"
               echo "Detected PR1.0 pre-release: $raw"
             else

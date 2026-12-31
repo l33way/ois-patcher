@@ -232,7 +232,7 @@ SERVER_FIXES_SKIPPED: list[str] = []
 # already patched" refusal means "you already ran this exact version" or
 # "an older version patched this -- restore the backup and re-run to
 # upgrade", instead of one generic message either way.
-PATCHER_VERSION = "0.4.4-PR0.1"
+PATCHER_VERSION = "0.4.3-PR_0.1"
 VERSION_MARKER_PREFIX = b"OISPATCH:"
 VERSION_MARKER_SIZE = 64  # reserved bytes at the start of .ptch's raw data
 BACKUP_SUFFIX = ".original-backup"
@@ -4572,7 +4572,7 @@ def parse_version(text: str | None) -> tuple[int, int, int, int, int, int] | Non
         return None
     cleaned = text.strip().lstrip("vV")
     match = re.fullmatch(
-        r"(\d+)\.(\d+)\.(\d+)(?:(?:_dev(\d+))|(?:[-_ ]?[Pp][Rr](\d+)(?:\.(\d+))?))?",
+        r"(\d+)\.(\d+)\.(\d+)(?:(?:_dev(\d+))|(?:[-_ ]?[Pp][Rr][-_ ]?(\d+)(?:\.(\d+))?))?",
         cleaned,
     )
     if match is None:

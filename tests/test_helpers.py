@@ -465,18 +465,20 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(loaded["fork"], "l33way/ois-patcher")
             self.assertFalse(loaded["include_prereleases"])
 
-        v_dev = ois_patcher.parse_version("0.4.4_dev1")
-        v_pr01 = ois_patcher.parse_version("0.4.4-PR0.1")
-        v_pr02 = ois_patcher.parse_version("0.4.4-PR0.2")
-        v_pr10 = ois_patcher.parse_version("0.4.4-PR1.0")
-        v_rel = ois_patcher.parse_version("0.4.4")
-        assert v_dev and v_pr01 and v_pr02 and v_pr10 and v_rel
+        v_dev = ois_patcher.parse_version("0.4.3_dev1")
+        v_pr01 = ois_patcher.parse_version("0.4.3-PR_0.1")
+        v_pr01_sp = ois_patcher.parse_version("0.4.3 PR_0.1")
+        v_pr02 = ois_patcher.parse_version("0.4.3-PR_0.2")
+        v_pr10 = ois_patcher.parse_version("0.4.3-PR_1.0")
+        v_rel = ois_patcher.parse_version("0.4.3")
+        assert v_dev and v_pr01 and v_pr01_sp and v_pr02 and v_pr10 and v_rel
+        self.assertEqual(v_pr01, v_pr01_sp)
         self.assertLess(v_dev, v_pr01)
         self.assertLess(v_pr01, v_pr02)
         self.assertLess(v_pr02, v_pr10)
         self.assertLess(v_pr10, v_rel)
-        self.assertEqual(ois_launcher.compare_versions("0.4.3", "0.4.4-PR0.1"), -1)
-        self.assertEqual(ois_launcher.compare_versions("0.4.4-PR0.1", "0.4.4-PR0.2"), -1)
+        self.assertEqual(ois_launcher.compare_versions("0.4.2", "0.4.3-PR_0.1"), -1)
+        self.assertEqual(ois_launcher.compare_versions("0.4.3-PR_0.1", "0.4.3-PR_0.2"), -1)
 
 
 class ToolScriptTests(unittest.TestCase):
