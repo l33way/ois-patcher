@@ -145,6 +145,8 @@ DERIVED = {
     0x4e0026: 0x4dfff6, 0x4e015e: 0x4e012e,
     # fix_pwr_connect_open_module_guard (Issue #67)
     0x4d3ad3: 0x4d3aa3,
+    # fix_recheck_tabs_rebuild_topbar (Issue #48)
+    0x53db95: 0x53ccb5, 0x53dc0d: 0x53cd2d, 0x53dc4c: 0x53cd6c, 0x53dcc6: 0x53cde6, 0x53d390: 0x53c4b0,
 }
 MAP.update(DERIVED)
 
@@ -163,6 +165,7 @@ PORTED = [
     "fix_mail_select_out_of_range", "fix_config_blank_line_log", "fix_eng_move_empty_slot",
     "fix_free_station_undock_permission", "fix_depot_hail", "fix_spinup_label",
     "fix_brand_new_config_label", "fix_emcon_restore_iff", "fix_pwr_connect_open_module_guard",
+    "fix_recheck_tabs_rebuild_topbar",
 ]
 
 # Client fixes that need no table: their code and data sit at the same addresses in both builds (they applied on GOG before

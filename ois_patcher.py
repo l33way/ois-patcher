@@ -3667,6 +3667,66 @@ def fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(blob)
 
 
+# ============================================================
+# Fix: rebuild TopBar tabs when tab visibility changes without invalidating the active tab (Issue #48).
+#
+# RoomObject::recheckTabs updates each tab's `valid` byte ([ebx+ecx+0x4]) and only calls
+# resetScreen/resetTopBars if the *active* tab became invalid.  When other tabs (e.g. Helm,
+# Weapons, Cargo) become valid while the active tab (e.g. Dock Con) stays valid, recheckTabs
+# returns without rebuilding TopBar, leaving the monitor showing only one tab until clicked twice.
+# Track a `changed` flag in [ebp-0x5] (unused stack space from `sub esp, 0xc`) and call
+# RoomObject::resetTopBars(false) whenever any tab's visibility changed.  Client only.
+# ============================================================
+
+
+def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Screen tabs rebuild TopBar when tab visibility changes"
+    INIT_SITE = 0x0053DB95        # mov edi,[esi+0x394]; xor ecx,ecx
+    CHG_SITE = 0x0053DC0D         # cmp al,[ebx+ecx+0x4]; je +4; mov [ebx+ecx+0x4],al
+    CHK_SITE = 0x0053DC4C         # cmp byte [edi+eax*8+0x4],0; jne 0x53dcc6
+    DONE_TARGET = 0x0053DCC6
+    RESET_TOPBARS = 0x0053D390
+    if (verify_site(data, pe, INIT_SITE, bytes.fromhex("8BBE9403000033C9"), f"{label} (init)") is None
+            or verify_site(data, pe, CHG_SITE, bytes.fromhex("3A440B04740488440B04"), f"{label} (change)") is None
+            or verify_site(data, pe, CHK_SITE, bytes.fromhex("807CC704007573"), f"{label} (check)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    init_va = ptch_va + cave_cursor
+    init_stub = bytearray(bytes.fromhex("C645FB008BBE9403000033C9"))
+    init_stub += b"\xE9" + struct.pack("<i", (INIT_SITE + 8) - (init_va + len(init_stub) + 5))
+
+    chg_va = init_va + len(init_stub)
+    chg_stub = bytearray(bytes.fromhex("3A440B040F84"))
+    chg_stub += struct.pack("<i", (CHG_SITE + 10) - (chg_va + len(chg_stub) + 4))
+    chg_stub += bytes.fromhex("88440B04C645FB01")
+    chg_stub += b"\xE9" + struct.pack("<i", (CHG_SITE + 10) - (chg_va + len(chg_stub) + 5))
+
+    chk_va = chg_va + len(chg_stub)
+    chk_stub = bytearray(bytes.fromhex("807CC704000F84"))
+    chk_stub += struct.pack("<i", (CHK_SITE + 7) - (chk_va + len(chk_stub) + 4))
+    chk_stub += bytes.fromhex("807DFB000F84")
+    chk_stub += struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 4))
+    chk_stub += bytes.fromhex("6A008BCE")
+    chk_stub += b"\xE8" + struct.pack("<i", RESET_TOPBARS - (chk_va + len(chk_stub) + 5))
+    chk_stub += b"\xE9" + struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 5))
+
+    blob = init_stub + chg_stub + chk_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_init = _checked_offset(pe, INIT_SITE)
+    data[off_init:off_init + 8] = b"\xE9" + struct.pack("<i", init_va - (INIT_SITE + 5)) + b"\x90\x90\x90"
+    off_chg = _checked_offset(pe, CHG_SITE)
+    data[off_chg:off_chg + 10] = b"\xE9" + struct.pack("<i", chg_va - (CHG_SITE + 5)) + b"\x90" * 5
+    off_chk = _checked_offset(pe, CHK_SITE)
+    data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", chk_va - (CHK_SITE + 5)) + b"\x90\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -5263,6 +5323,7 @@ def main():
     cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor)
 
     # --- PLUGIN HOOK ---
     if gog:
