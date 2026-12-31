@@ -812,7 +812,33 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             RoundedButton(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option, bg_parent=CARD, width=240, height=30).pack(fill="x", pady=(0, 6))
             RoundedButton(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut, bg_parent=CARD, width=240, height=30).pack(fill="x")
 
-            # Live log
+            # Live log search bar + view
+            log_search_bar = tk.Frame(overview_tab, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=8, pady=5)
+            log_search_bar.pack(fill="x", pady=(0, 6))
+            ttk.Label(log_search_bar, text="Search log:", style="Muted.TLabel").pack(side="left", padx=(0, 8))
+            self.log_search_var = tk.StringVar(value="")
+            self.log_search_entry = tk.Entry(
+                log_search_bar,
+                textvariable=self.log_search_var,
+                bg="#0d1117",
+                fg=FG,
+                insertbackground=FG,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=BORDER,
+            )
+            self.log_search_entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=3)
+            self.log_search_entry.bind("<Return>", lambda _e: self._search_log(step=1))
+            self.log_search_entry.bind("<Shift-Return>", lambda _e: self._search_log(step=-1))
+            self.log_search_count_var = tk.StringVar(value="")
+            ttk.Label(log_search_bar, textvariable=self.log_search_count_var, style="Muted.TLabel").pack(side="left", padx=(0, 8))
+            RoundedButton(log_search_bar, text="Prev", command=lambda: self._search_log(step=-1), bg_parent=CARD, height=26, padx=10).pack(side="left", padx=(0, 4))
+            RoundedButton(log_search_bar, text="Next", command=lambda: self._search_log(step=1), bg_parent=CARD, height=26, padx=10).pack(side="left", padx=(0, 4))
+            RoundedButton(log_search_bar, text="Clear", command=self._clear_log_search, bg_parent=CARD, height=26, padx=10).pack(side="left")
+            self._log_matches: list[tuple[str, str]] = []
+            self._log_match_idx: int = -1
+            self.root.bind("<Control-f>", self._focus_log_search)
+
             log_frame = tk.Frame(overview_tab, bg="#0d1117", highlightbackground=CARD_BORDER, highlightthickness=1)
             log_frame.pack(fill="both", expand=True)
             log_scroll = ttk.Scrollbar(log_frame, orient="vertical")
@@ -830,6 +856,8 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 yscrollcommand=log_scroll.set,
                 state="disabled",
             )
+            self.log_text.tag_configure("search_hit", background="#3b4b1f", foreground="#f8fafc")
+            self.log_text.tag_configure("search_current", background="#ca8a04", foreground="#0d1117")
             log_scroll.configure(command=self.log_text.yview)
             self.log_text.pack(side="left", fill="both", expand=True)
 
@@ -878,6 +906,57 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                     frame.pack_forget()
             for key, btn in self._tab_buttons.items():
                 btn.set_primary(key == active_key)
+
+        def _focus_log_search(self, _event=None) -> str:
+            self._select_tab("overview")
+            self.log_search_entry.focus_set()
+            self.log_search_entry.selection_range(0, "end")
+            return "break"
+
+        def _clear_log_search(self) -> None:
+            self.log_search_var.set("")
+            self.log_search_count_var.set("")
+            self._log_matches = []
+            self._log_match_idx = -1
+            self.log_text.tag_remove("search_hit", "1.0", "end")
+            self.log_text.tag_remove("search_current", "1.0", "end")
+
+        def _search_log(self, step: int = 1) -> None:
+            query = self.log_search_var.get()
+            self.log_text.tag_remove("search_hit", "1.0", "end")
+            self.log_text.tag_remove("search_current", "1.0", "end")
+            if not query:
+                self.log_search_count_var.set("")
+                self._log_matches = []
+                self._log_match_idx = -1
+                return
+
+            matches: list[tuple[str, str]] = []
+            start = "1.0"
+            while True:
+                pos = self.log_text.search(query, start, stopindex="end", nocase=True)
+                if not pos:
+                    break
+                end = f"{pos}+{len(query)}c"
+                matches.append((pos, end))
+                self.log_text.tag_add("search_hit", pos, end)
+                start = end
+
+            self._log_matches = matches
+            if not matches:
+                self._log_match_idx = -1
+                self.log_search_count_var.set("0 matches")
+                return
+
+            if self._log_match_idx == -1:
+                self._log_match_idx = 0 if step >= 0 else len(matches) - 1
+            else:
+                self._log_match_idx = (self._log_match_idx + step) % len(matches)
+
+            cur_start, cur_end = matches[self._log_match_idx]
+            self.log_text.tag_add("search_current", cur_start, cur_end)
+            self.log_text.see(cur_start)
+            self.log_search_count_var.set(f"{self._log_match_idx + 1}/{len(matches)}")
 
         def _append_log(self, line: str) -> None:
             self.log_text.configure(state="normal")
