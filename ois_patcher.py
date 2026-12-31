@@ -232,7 +232,7 @@ SERVER_FIXES_SKIPPED: list[str] = []
 # already patched" refusal means "you already ran this exact version" or
 # "an older version patched this -- restore the backup and re-run to
 # upgrade", instead of one generic message either way.
-PATCHER_VERSION = "0.4.3"
+PATCHER_VERSION = "0.4.4-PR0.1"
 VERSION_MARKER_PREFIX = b"OISPATCH:"
 VERSION_MARKER_SIZE = 64  # reserved bytes at the start of .ptch's raw data
 BACKUP_SUFFIX = ".original-backup"
@@ -4561,20 +4561,29 @@ def inspect_exe(exe_path):
     return ExeStatus(exe_path, STATE_PATCHED, version)
 
 
-def parse_version(text: str | None) -> tuple[int, int, int, int, int] | None:
-    """Parse a release or X.Y.Z_devN version into a sortable tuple.
+def parse_version(text: str | None) -> tuple[int, int, int, int, int, int] | None:
+    """Parse a release, X.Y.Z_devN, or X.Y.Z-PRM.m version into a sortable tuple.
 
-    Development builds sort before their matching release; None means the
-    version has an unknown format and must not be ordered.
+    Pre-release builds sort before their matching release:
+      X.Y.Z_devN < X.Y.Z-PR0.1 < X.Y.Z-PR0.2 < X.Y.Z-PR1.0 < X.Y.Z
+    None means the version has an unknown format and must not be ordered.
     """
     if not text:
         return None
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:_dev(\d+))?", text.strip())
+    cleaned = text.strip().lstrip("vV")
+    match = re.fullmatch(
+        r"(\d+)\.(\d+)\.(\d+)(?:(?:_dev(\d+))|(?:[-_ ]?[Pp][Rr](\d+)(?:\.(\d+))?))?",
+        cleaned,
+    )
     if match is None:
         return None
     major, minor, patch = (int(part) for part in match.groups()[:3])
-    dev_number = match.group(4)
-    return major, minor, patch, 0 if dev_number is not None else 1, int(dev_number or 0)
+    dev_number, pr_major, pr_minor = match.group(4), match.group(5), match.group(6)
+    if dev_number is not None:
+        return major, minor, patch, 0, int(dev_number), 0
+    if pr_major is not None:
+        return major, minor, patch, 1, int(pr_major), int(pr_minor or 0)
+    return major, minor, patch, 2, 0, 0
 
 
 def ensure_writable(paths):

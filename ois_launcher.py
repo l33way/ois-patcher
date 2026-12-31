@@ -25,7 +25,80 @@ import ois_patcher
 
 STEAM_APP_ID = "824070"
 DEFAULT_REPO_SLUG = "Voidless7125/ois-patcher"
+FORK_AUTO_LABEL = "Auto (current git remote)"
+LAUNCHER_FORK_PRESETS = [
+    FORK_AUTO_LABEL,
+    "l33way/ois-patcher",
+    "Voidless7125/ois-patcher",
+]
 HERE = Path(__file__).resolve().parent
+
+
+def launcher_settings_path() -> Path:
+    """Return the per-user JSON config path for launcher preferences (outside git)."""
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "ois-patcher" / "launcher.json"
+
+
+def load_launcher_settings(path: Path | None = None) -> dict[str, object]:
+    """Load saved fork/channel settings, returning safe defaults if missing."""
+    target = path or launcher_settings_path()
+    defaults: dict[str, object] = {
+        "fork": FORK_AUTO_LABEL,
+        "include_prereleases": True,
+    }
+    if not target.is_file():
+        return defaults
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            defaults["fork"] = str(raw.get("fork") or FORK_AUTO_LABEL).strip() or FORK_AUTO_LABEL
+            defaults["include_prereleases"] = bool(raw.get("include_prereleases", True))
+    except (OSError, ValueError):
+        pass
+    return defaults
+
+
+def save_launcher_settings(settings: dict[str, object], path: Path | None = None) -> Path:
+    """Persist launcher fork/channel preferences as JSON."""
+    target = path or launcher_settings_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def detect_git_branch(repo_dir: Path | None = None) -> str:
+    """Return the current git branch name, or 'unknown' if unavailable."""
+    base = repo_dir or HERE
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=str(base),
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "unknown"
+
+
+def resolve_effective_repo(selected_fork: str | None, detected_repo: str | None) -> str:
+    """Resolve the active GitHub 'owner/repo' slug from user selection and git remote."""
+    choice = (selected_fork or "").strip()
+    if choice and choice != FORK_AUTO_LABEL:
+        parsed = parse_github_repo(choice)
+        if parsed:
+            return parsed
+        if re.fullmatch(r"[^/\s]+/[^/\s]+", choice):
+            return choice
+    return detected_repo or DEFAULT_REPO_SLUG
 
 
 def parse_github_repo(url: str | None) -> str | None:
@@ -86,9 +159,17 @@ def detect_install_status(game_dir: Path) -> dict[str, object]:
     }
 
 
-def fetch_latest_release(repo_slug: str = DEFAULT_REPO_SLUG, timeout: float = 6.0) -> dict[str, str]:
+def fetch_latest_release(
+    repo_slug: str = DEFAULT_REPO_SLUG,
+    timeout: float = 6.0,
+    include_prereleases: bool = False,
+) -> dict[str, str]:
     """Fetch latest release metadata from GitHub Releases API."""
-    api_url = f"https://api.github.com/repos/{repo_slug}/releases/latest"
+    api_url = (
+        f"https://api.github.com/repos/{repo_slug}/releases?per_page=20"
+        if include_prereleases
+        else f"https://api.github.com/repos/{repo_slug}/releases/latest"
+    )
     req = urllib.request.Request(
         api_url,
         headers={
@@ -97,13 +178,23 @@ def fetch_latest_release(repo_slug: str = DEFAULT_REPO_SLUG, timeout: float = 6.
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+        raw = json.loads(resp.read().decode("utf-8"))
+    if include_prereleases:
+        if not isinstance(raw, list):
+            raise ValueError("Unexpected GitHub releases list payload")
+        candidates = [item for item in raw if isinstance(item, dict) and not item.get("draft")]
+        if not candidates:
+            raise ValueError(f"No releases found for {repo_slug}")
+        payload = candidates[0]
+    else:
+        payload = raw
     return {
         "tag_name": str(payload.get("tag_name") or ""),
         "name": str(payload.get("name") or payload.get("tag_name") or ""),
         "body": str(payload.get("body") or ""),
         "html_url": str(payload.get("html_url") or f"https://github.com/{repo_slug}/releases"),
         "published_at": str(payload.get("published_at") or ""),
+        "prerelease": "true" if payload.get("prerelease") else "false",
     }
 
 
@@ -532,7 +623,12 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.root.configure(bg=BG)
 
             repo_url = ois_patcher._detect_repo_url(HERE)
-            self.repo_slug = parse_github_repo(repo_url) or DEFAULT_REPO_SLUG
+            self.detected_repo = parse_github_repo(repo_url)
+            self.detected_branch = detect_git_branch(HERE)
+            self.launcher_settings = load_launcher_settings()
+            self.fork_var = tk.StringVar(value=str(self.launcher_settings["fork"]))
+            self.include_prerelease_var = tk.BooleanVar(value=bool(self.launcher_settings["include_prereleases"]))
+            self.repo_slug = resolve_effective_repo(self.fork_var.get(), self.detected_repo)
             self.release_url = f"https://github.com/{self.repo_slug}/releases"
             self.busy = False
 
@@ -907,6 +1003,46 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 RoundedButton(bar, text="Save & Launch Game", command=self._save_and_launch, bg_parent=BG, height=30).pack(side="left", padx=(0, 8))
             ttk.Label(bar, textvariable=self.cfg_status_var, foreground=MUTED).pack(side="right")
 
+            # Update source / fork selector card
+            upd_card = tk.Frame(parent, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=12, pady=10)
+            upd_card.pack(fill="x", pady=(10, 0))
+            ttk.Label(upd_card, text="Update Source & Fork", style="Card.TLabel", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+            detected_label = f"{self.detected_repo or 'unknown'} (branch: {self.detected_branch})"
+            ttk.Label(upd_card, text=f"Detected git remote: {detected_label}", style="Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 6))
+
+            ttk.Label(upd_card, text="Check updates from:", style="Muted.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 10))
+            fork_values = list(LAUNCHER_FORK_PRESETS)
+            if self.detected_repo and self.detected_repo not in fork_values:
+                fork_values.append(self.detected_repo)
+            fork_box = ttk.Combobox(upd_card, textvariable=self.fork_var, values=fork_values, width=30)
+            fork_box.grid(row=2, column=1, sticky="w", padx=(0, 12))
+            tk.Checkbutton(
+                upd_card,
+                text="Include pre-releases",
+                variable=self.include_prerelease_var,
+                bg=CARD,
+                fg=FG,
+                selectcolor=BG,
+                activebackground=CARD,
+                activeforeground=FG,
+                highlightthickness=0,
+            ).grid(row=2, column=2, sticky="w", padx=(0, 12))
+            RoundedButton(upd_card, text="Save & Check", command=self._save_update_settings, bg_parent=CARD, height=28).grid(row=2, column=3, sticky="e")
+            upd_card.columnconfigure(3, weight=1)
+
+        def _save_update_settings(self) -> None:
+            selected = self.fork_var.get().strip() or FORK_AUTO_LABEL
+            include_pre = bool(self.include_prerelease_var.get())
+            self.launcher_settings = {
+                "fork": selected,
+                "include_prereleases": include_pre,
+            }
+            path = save_launcher_settings(self.launcher_settings)
+            self.repo_slug = resolve_effective_repo(selected, self.detected_repo)
+            self.release_url = f"https://github.com/{self.repo_slug}/releases"
+            self._append_log(f"[update source] Saved {path} -> {self.repo_slug} (pre-releases={'on' if include_pre else 'off'})\n")
+            self.check_updates_async()
+
         def _load_game_settings(self) -> None:
             raw = self.game_dir_var.get().strip()
             if not raw:
@@ -955,12 +1091,15 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 self._launch_game()
 
         def check_updates_async(self) -> None:
-            self.latest_var.set("Checking GitHub releases...")
+            include_pre = bool(self.include_prerelease_var.get())
+            self.repo_slug = resolve_effective_repo(self.fork_var.get(), self.detected_repo)
+            self.release_url = f"https://github.com/{self.repo_slug}/releases"
+            self.latest_var.set(f"Checking {self.repo_slug}...")
             self.latest_label.configure(foreground=MUTED)
 
             def worker() -> None:
                 try:
-                    rel = fetch_latest_release(self.repo_slug)
+                    rel = fetch_latest_release(self.repo_slug, include_prereleases=include_pre)
                 except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
                     self.root.after(0, lambda e=exc: self._on_update_error(str(e)))
                     return
@@ -975,23 +1114,24 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
 
         def _on_update_result(self, rel: dict[str, str]) -> None:
             tag = rel["tag_name"] or rel["name"] or "unknown"
+            pre_suffix = " (pre-release)" if rel.get("prerelease") == "true" else ""
             self.release_url = rel["html_url"] or self.release_url
             cmp = compare_versions(ois_patcher.PATCHER_VERSION, tag)
             if cmp is not None and cmp < 0:
-                self.latest_var.set(f"Update available: {tag}")
+                self.latest_var.set(f"Update available: {tag}{pre_suffix}")
                 self.latest_label.configure(foreground=WARN)
-                self._append_log(f"[update check] Newer release {tag} available at {self.release_url}\n")
+                self._append_log(f"[update check] Newer release {tag}{pre_suffix} available at {self.release_url}\n")
                 if rel["body"]:
                     combined = (
-                        f"# Latest GitHub Release: {tag}\n\n{rel['body']}\n\n---\n\n"
+                        f"# Latest GitHub Release: {tag}{pre_suffix}\n\n{rel['body']}\n\n---\n\n"
                         f"{load_changelog_text()}"
                     )
                     render_markdown_to_text(self.notes_text, combined)
             elif cmp == 0:
-                self.latest_var.set(f"Up to date ({tag})")
+                self.latest_var.set(f"Up to date ({tag}{pre_suffix})")
                 self.latest_label.configure(foreground=OK)
             else:
-                self.latest_var.set(f"Latest release: {tag}")
+                self.latest_var.set(f"Latest on {self.repo_slug}: {tag}{pre_suffix}")
                 self.latest_label.configure(foreground=ACCENT)
 
         def _open_release_page(self) -> None:

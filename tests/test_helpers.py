@@ -441,6 +441,43 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue(desk.is_file())
             self.assertIn("Exec=", desk.read_text(encoding="utf-8"))
 
+    def test_fork_settings_and_prerelease_versioning(self):
+        import tempfile
+        import ois_launcher
+
+        self.assertEqual(
+            ois_launcher.resolve_effective_repo(ois_launcher.FORK_AUTO_LABEL, "l33way/ois-patcher"),
+            "l33way/ois-patcher",
+        )
+        self.assertEqual(
+            ois_launcher.resolve_effective_repo("https://github.com/alice/ois-patcher.git", "l33way/ois-patcher"),
+            "alice/ois-patcher",
+        )
+        self.assertEqual(
+            ois_launcher.resolve_effective_repo("bob/ois-patcher", "l33way/ois-patcher"),
+            "bob/ois-patcher",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "launcher.json"
+            ois_launcher.save_launcher_settings({"fork": "l33way/ois-patcher", "include_prereleases": False}, cfg)
+            loaded = ois_launcher.load_launcher_settings(cfg)
+            self.assertEqual(loaded["fork"], "l33way/ois-patcher")
+            self.assertFalse(loaded["include_prereleases"])
+
+        v_dev = ois_patcher.parse_version("0.4.4_dev1")
+        v_pr01 = ois_patcher.parse_version("0.4.4-PR0.1")
+        v_pr02 = ois_patcher.parse_version("0.4.4-PR0.2")
+        v_pr10 = ois_patcher.parse_version("0.4.4-PR1.0")
+        v_rel = ois_patcher.parse_version("0.4.4")
+        assert v_dev and v_pr01 and v_pr02 and v_pr10 and v_rel
+        self.assertLess(v_dev, v_pr01)
+        self.assertLess(v_pr01, v_pr02)
+        self.assertLess(v_pr02, v_pr10)
+        self.assertLess(v_pr10, v_rel)
+        self.assertEqual(ois_launcher.compare_versions("0.4.3", "0.4.4-PR0.1"), -1)
+        self.assertEqual(ois_launcher.compare_versions("0.4.4-PR0.1", "0.4.4-PR0.2"), -1)
+
 
 class ToolScriptTests(unittest.TestCase):
     def _assert_script_succeeds(self, relative_path):
