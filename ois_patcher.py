@@ -3599,7 +3599,7 @@ def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
         "3a02"          # cmp al, [edx]
         "7508"          # jne +8 (.ne)
         "84c0"          # test al, al
-        "7408"          # jz +8 (.eq)
+        "7409"          # jz +9 (.eq)
         "4142"          # inc ecx; inc edx
         "ebf2"          # jmp -14 (.loop)
         "32c05a59c3"    # .ne: xor al, al; pop edx; pop ecx; ret
