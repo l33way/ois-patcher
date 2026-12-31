@@ -432,9 +432,9 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(cmd, ["/usr/bin/proton", "run", "ois.exe"])
 
         opt_lin = ois_launcher.format_steam_launch_option(Path("/tmp/ois-patcher"), system="Linux")
-        self.assertEqual(opt_lin, '"/tmp/ois-patcher/launch_ois.sh" %command%')
+        self.assertEqual(opt_lin, '"/tmp/ois-patcher/launch_patcher_linux.sh" %command%')
         opt_win = ois_launcher.format_steam_launch_option(Path("C:/ois-patcher"), system="Windows")
-        self.assertTrue(opt_win.endswith('launch_ois.bat" %command%'))
+        self.assertTrue(opt_win.endswith('launch_patcher_windows.bat" %command%'))
 
         with tempfile.TemporaryDirectory() as tmp:
             desk = ois_launcher.create_desktop_shortcut(Path(tmp), system="Linux")

@@ -131,7 +131,7 @@ def format_steam_launch_option(launcher_dir: Path | None = None, system: str | N
     """Return the Steam Launch Options string to wrap %command% with ois_launcher."""
     base = launcher_dir or HERE
     os_name = system or platform.system()
-    script = base / ("launch_ois.bat" if os_name == "Windows" else "launch_ois.sh")
+    script = base / ("launch_patcher_windows.bat" if os_name == "Windows" else "launch_patcher_linux.sh")
     return f'"{script}" %command%'
 
 
@@ -142,7 +142,7 @@ def create_desktop_shortcut(desktop_dir: Path | None = None, system: str | None 
     dest_dir.mkdir(parents=True, exist_ok=True)
     if os_name == "Windows":
         shortcut = dest_dir / "Objects in Space Launcher.bat"
-        shortcut.write_text(f'@echo off\r\ncall "{HERE / "launch_ois.bat"}"\r\n', encoding="utf-8")
+        shortcut.write_text(f'@echo off\r\ncall "{HERE / "launch_patcher_windows.bat"}"\r\n', encoding="utf-8")
         return shortcut
     shortcut = dest_dir / "ois-patcher-launcher.desktop"
     content = (
@@ -150,7 +150,7 @@ def create_desktop_shortcut(desktop_dir: Path | None = None, system: str | None 
         "Type=Application\n"
         "Name=Objects in Space Launcher\n"
         "Comment=Launch Objects in Space with ois-patcher\n"
-        f"Exec=\"{HERE / 'launch_ois.sh'}\"\n"
+        f"Exec=\"{HERE / 'launch_patcher_linux.sh'}\"\n"
         f"Path={HERE}\n"
         "Terminal=false\n"
         "Categories=Game;\n"

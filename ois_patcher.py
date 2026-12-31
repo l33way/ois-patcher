@@ -3497,8 +3497,8 @@ def build_version_notes_text(version: str = PATCHER_VERSION) -> bytes:
         "`7 - Engineering SYS> terminal matches Component Storage size\n"
         "`7 - Module configs, emails and Brand New -> Basic fixes\n\n"
         "`%GUI Launcher and Update Checker\n"
-        "`7Run ois_launcher.py (or launch_ois.sh / launch_ois.bat)\n"
-        "`7for GUI update checks, patching, and full changelog"
+        "`7Run ois_launcher.py (or launch_patcher_linux.sh /\n"
+        "`7launch_patcher_windows.bat) for GUI update checks and changelog"
     )
     encoded = text.encode("ascii")
     assert len(encoded) < VERSION_NOTES_SLOT_SIZE, (
@@ -5562,7 +5562,7 @@ def main():
     print("To undo everything (exe(s) restored, mod removed):")
     print("  python ois_patcher.py --uninstall")
     print("To see what's installed at any time: python ois_patcher.py --status")
-    launcher_script = Path(__file__).resolve().parent / ("launch_ois.bat" if sys.platform == "win32" else "launch_ois.sh")
+    launcher_script = Path(__file__).resolve().parent / ("launch_patcher_windows.bat" if sys.platform == "win32" else "launch_patcher_linux.sh")
     print("\nTip: Use the GUI launcher for update checks, game settings, and crash reporting:")
     print(f"  {launcher_script}")
     print(f'  Optional Steam Launch Option: "{launcher_script}" %command%')

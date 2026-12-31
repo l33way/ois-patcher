@@ -37,11 +37,11 @@ See [SECURITY.md](SECURITY.md) for what it touches on your computer (short versi
 
 ## GUI Launcher & Steam Integration
 
-Run `ois_launcher.py` (or `launch_ois.sh` on Linux / `launch_ois.bat` on Windows) for a cross-platform GUI that checks GitHub for updates, edits `ObjectsInSpace/objectsinspace.cfg` before launch, streams `DebugLog_Game.txt` with automatic crash-report prompts, and previews [CHANGELOG.md](CHANGELOG.md).
+Run `ois_launcher.py` (or `launch_patcher_linux.sh` on Linux / `launch_patcher_windows.bat` on Windows) for a cross-platform GUI that checks GitHub for updates, edits `ObjectsInSpace/objectsinspace.cfg` before launch, streams `DebugLog_Game.txt` with automatic crash-report prompts, and previews [CHANGELOG.md](CHANGELOG.md).
 
 - **Launch from Steam automatically:** In Steam → **Objects in Space** → **Properties** → **Launch Options**, paste (or click **Copy Steam Launch Option** in the launcher):
-  - **Linux:** `"/path/to/ois-patcher/launch_ois.sh" %command%`
-  - **Windows:** `"C:\path\to\ois-patcher\launch_ois.bat" %command%`
+  - **Linux:** `"/path/to/ois-patcher/launch_patcher_linux.sh" %command%`
+  - **Windows:** `"C:\path\to\ois-patcher\launch_patcher_windows.bat" %command%`
 - **Desktop shortcut (GOG / standalone):** Click **Create Desktop Shortcut** inside the launcher.
 
 ---
