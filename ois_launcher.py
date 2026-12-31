@@ -760,15 +760,22 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
 
             overview_tab = ttk.Frame(tab_host)
             settings_tab = ttk.Frame(tab_host)
+            launcher_tab = ttk.Frame(tab_host)
             notes_tab = ttk.Frame(tab_host)
             self._tab_frames = {
                 "overview": overview_tab,
                 "settings": settings_tab,
+                "launcher": launcher_tab,
                 "notes": notes_tab,
             }
             self._tab_buttons: dict[str, RoundedButton] = {}
 
-            for key, label in (("overview", "Overview & Log"), ("settings", "Game Settings"), ("notes", "Release Notes")):
+            for key, label in (
+                ("overview", "Overview & Log"),
+                ("settings", "Game Settings"),
+                ("launcher", "Launcher Settings"),
+                ("notes", "Release Notes"),
+            ):
                 btn = RoundedButton(
                     tab_bar,
                     text=label,
@@ -784,6 +791,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self._select_tab("notes" if self.from_game else "overview")
 
             self._build_settings_tab(settings_tab)
+            self._build_launcher_settings_tab(launcher_tab)
 
             # Status grid
             status_card = tk.Frame(overview_tab, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=12, pady=10)
@@ -1010,22 +1018,23 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 RoundedButton(bar, text="Save & Launch Game", command=self._save_and_launch, bg_parent=BG, height=30).pack(side="left", padx=(0, 8))
             ttk.Label(bar, textvariable=self.cfg_status_var, foreground=MUTED).pack(side="right")
 
-            # Update source / fork selector card
-            upd_card = tk.Frame(parent, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=12, pady=10)
-            upd_card.pack(fill="x", pady=(10, 0))
-            ttk.Label(upd_card, text="Update Source & Fork", style="Card.TLabel", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        def _build_launcher_settings_tab(self, parent: ttk.Frame) -> None:
+            upd_card = tk.Frame(parent, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=16, pady=14)
+            upd_card.pack(fill="x")
+            ttk.Label(upd_card, text="Update Source & Fork", style="Card.TLabel", font=("TkDefaultFont", 11, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
             detected_label = f"{self.detected_repo or 'unknown'} (branch: {self.detected_branch})"
-            ttk.Label(upd_card, text=f"Detected git remote: {detected_label}", style="Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 6))
+            ttk.Label(upd_card, text=f"Detected git remote: {detected_label}", style="Muted.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 10))
 
-            ttk.Label(upd_card, text="Check updates from:", style="Muted.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 10))
+            ttk.Label(upd_card, text="Check updates from fork (owner/repo or GitHub URL):", style="Muted.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 12), pady=4)
             fork_values = list(LAUNCHER_FORK_PRESETS)
             if self.detected_repo and self.detected_repo not in fork_values:
                 fork_values.append(self.detected_repo)
-            fork_box = ttk.Combobox(upd_card, textvariable=self.fork_var, values=fork_values, width=30)
-            fork_box.grid(row=2, column=1, sticky="w", padx=(0, 12))
+            fork_box = ttk.Combobox(upd_card, textvariable=self.fork_var, values=fork_values, width=36)
+            fork_box.grid(row=2, column=1, sticky="w", pady=4)
+
             tk.Checkbutton(
                 upd_card,
-                text="Include pre-releases",
+                text="Include pre-releases when checking for updates",
                 variable=self.include_prerelease_var,
                 bg=CARD,
                 fg=FG,
@@ -1033,9 +1042,14 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 activebackground=CARD,
                 activeforeground=FG,
                 highlightthickness=0,
-            ).grid(row=2, column=2, sticky="w", padx=(0, 12))
-            RoundedButton(upd_card, text="Save & Check", command=self._save_update_settings, bg_parent=CARD, height=28).grid(row=2, column=3, sticky="e")
-            upd_card.columnconfigure(3, weight=1)
+            ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 4))
+
+            cfg_file = launcher_settings_path()
+            ttk.Label(upd_card, text=f"Preferences file: {cfg_file}", style="Muted.TLabel").grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
+
+            bar = ttk.Frame(parent)
+            bar.pack(fill="x", pady=(12, 0))
+            RoundedButton(bar, text="Save & Check for Updates", command=self._save_update_settings, primary=True, bg_parent=BG, height=32).pack(side="left")
 
         def _save_update_settings(self) -> None:
             selected = self.fork_var.get().strip() or FORK_AUTO_LABEL
