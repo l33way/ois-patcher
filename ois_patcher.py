@@ -5562,7 +5562,7 @@ def main():
     print("To undo everything (exe(s) restored, mod removed):")
     print("  python ois_patcher.py --uninstall")
     print("To see what's installed at any time: python ois_patcher.py --status")
-    launcher_script = SCRIPT_DIR / ("launch_ois.bat" if sys.platform == "win32" else "launch_ois.sh")
+    launcher_script = Path(__file__).resolve().parent / ("launch_ois.bat" if sys.platform == "win32" else "launch_ois.sh")
     print("\nTip: Use the GUI launcher for update checks, game settings, and crash reporting:")
     print(f"  {launcher_script}")
     print(f'  Optional Steam Launch Option: "{launcher_script}" %command%')
