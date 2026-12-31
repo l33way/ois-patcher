@@ -12,7 +12,7 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 
 ## Version History
 
-### [0.4.3_dev1] - 2026-12-30 (Unreleased)
+### [0.4.3_dev1] - 2026-12-30
 
 - **Clarify code comments** (`patcher`): Minor changes to code comments.
 - **Warn before stopping a patch with Ctrl+C** (`patcher`): Cancellation now warns that changes may not have been applied correctly and recommends rerunning the patcher.
