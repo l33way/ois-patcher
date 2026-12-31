@@ -3496,8 +3496,9 @@ def build_version_notes_text(version: str = PATCHER_VERSION) -> bytes:
         "`7 - Helm Dock Con buttons appear on first boarding\n"
         "`7 - Engineering SYS> terminal matches Component Storage size\n"
         "`7 - Module configs, emails and Brand New -> Basic fixes\n\n"
-        "`%Launcher and Updates\n"
-        "`7Run ois_launcher.py for update checks and full changelog"
+        "`%GUI Launcher and Update Checker\n"
+        "`7Run ois_launcher.py (or launch_ois.sh / launch_ois.bat)\n"
+        "`7for GUI update checks, patching, and full changelog"
     )
     encoded = text.encode("ascii")
     assert len(encoded) < VERSION_NOTES_SLOT_SIZE, (
@@ -3527,21 +3528,30 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
     label = f"Main menu News notes: 'Version 1.0.8' -> 'ois-patcher v{PATCHER_VERSION}'"
     va = 0x00617BD8
     fmt_va = 0x00618050
+    btn_va = 0x005299E3
+    btn_str_va = 0x00620D94
     old_prefix = b"`%Version 1.0.8\n\n`%Linux\n"
     old_fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
+    old_btn_bytes = b"\x68" + struct.pack("<I", btn_str_va)
     if (verify_site(data, pe, va, old_prefix, f"{label} (body)") is None
-            or verify_site(data, pe, fmt_va, old_fmt_prefix, f"{label} (header)") is None):
+            or verify_site(data, pe, fmt_va, old_fmt_prefix, f"{label} (header)") is None
+            or verify_site(data, pe, btn_va, old_btn_bytes, f"{label} (button)") is None):
         FIXES_SKIPPED.append(label)
         return cave_cursor
     new_blob = build_version_notes_text(PATCHER_VERSION)
     new_fmt = build_version_notes_format()
+    new_btn_label = b"News [NEW]\x00"
     off = _checked_offset(pe, va)
     fmt_off = _checked_offset(pe, fmt_va)
+    btn_off = _checked_offset(pe, btn_va)
+    cave_str_va = ptch_va + cave_cursor
     data[off:off + len(new_blob)] = new_blob
     data[fmt_off:fmt_off + len(new_fmt)] = new_fmt
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(new_btn_label)] = new_btn_label
+    data[btn_off:btn_off + 5] = b"\x68" + struct.pack("<I", cave_str_va)
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
-    return cave_cursor
+    return cave_cursor + len(new_btn_label)
 
 
 # ============================================================

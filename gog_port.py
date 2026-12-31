@@ -142,7 +142,7 @@ DERIVED = {
     # fix_brand_new_config_label (Issue #73)
     0x60c78c: 0x60b5e4,
     # fix_version_notes (Main Menu News)
-    0x617bd8: 0x616a68, 0x618050: 0x616ee0,
+    0x617bd8: 0x616a68, 0x618050: 0x616ee0, 0x5299e3: 0x528b33, 0x620d94: 0x61f93c,
     # fix_emcon_restore_iff (Issue #39)
     0x4e0026: 0x4dfff6, 0x4e015e: 0x4e012e,
     # fix_pwr_connect_open_module_guard (Issue #67)

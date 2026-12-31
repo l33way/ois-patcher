@@ -260,39 +260,47 @@ class ExePatchTests(unittest.TestCase):
 
     def test_fix_version_notes_replaces_and_skips_on_mismatch(self):
         class FakeSection:
-            VirtualAddress = 0x200000
-            Misc_VirtualSize = 0x30000
-            SizeOfRawData = 0x30000
-            PointerToRawData = 0x200000
+            def __init__(self, va, size):
+                self.VirtualAddress = va
+                self.Misc_VirtualSize = size
+                self.SizeOfRawData = size
+                self.PointerToRawData = va
 
         class FakePE:
-            sections = [FakeSection()]
+            sections = [FakeSection(0x100000, 0x100000), FakeSection(0x200000, 0x40000)]
 
         ois_patcher.FIXES_APPLIED.clear()
         ois_patcher.FIXES_SKIPPED.clear()
-        buf = bytearray(0x230000)
+        buf = bytearray(0x240000)
         off = 0x617BD8 - 0x400000
         fmt_off = 0x618050 - 0x400000
+        btn_off = 0x5299E3 - 0x400000
+        cave_off = 0x235000
+        cave_va = 0x400000 + cave_off
         prefix = b"`%Version 1.0.8\n\n`%Linux\n"
         fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
         buf[off:off + len(prefix)] = prefix
         buf[fmt_off:fmt_off + len(fmt_prefix)] = fmt_prefix
+        buf[btn_off:btn_off + 5] = b"\x68\x94\x0D\x62\x00"
 
-        cursor = ois_patcher.fix_version_notes(buf, FakePE(), 0, 0, 0)
-        self.assertEqual(cursor, 0)
+        cursor = ois_patcher.fix_version_notes(buf, FakePE(), cave_va, cave_off, 0)
+        self.assertEqual(cursor, len(b"News [NEW]\x00"))
         self.assertEqual(len(ois_patcher.FIXES_APPLIED), 1)
         self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 0)
         slot = buf[off:off + ois_patcher.VERSION_NOTES_SLOT_SIZE]
         self.assertTrue(slot.startswith(f"`%ois-patcher v{ois_patcher.PATCHER_VERSION}".encode("ascii")))
+        self.assertIn(b"GUI Launcher and Update Checker", slot)
         self.assertTrue(slot.endswith(b"\x00"))
         fmt_slot = buf[fmt_off:fmt_off + ois_patcher.VERSION_NOTES_FMT_SLOT_SIZE]
         self.assertIn(b"github.com/l33way/ois-patcher", fmt_slot)
         self.assertNotIn(b"flatearthgames", fmt_slot)
         self.assertNotIn(b"objectsgame.com", fmt_slot)
         self.assertTrue(fmt_slot.endswith(b"\x00"))
+        self.assertEqual(buf[cave_off:cave_off + cursor], b"News [NEW]\x00")
+        self.assertEqual(buf[btn_off:btn_off + 5], b"\x68" + int.to_bytes(cave_va, 4, "little"))
 
-        cursor = ois_patcher.fix_version_notes(buf, FakePE(), 0, 0, 0)
-        self.assertEqual(cursor, 0)
+        cursor2 = ois_patcher.fix_version_notes(buf, FakePE(), cave_va, cave_off, cursor)
+        self.assertEqual(cursor2, cursor)
         self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 1)
 
 
