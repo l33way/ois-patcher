@@ -3447,6 +3447,138 @@ def fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(blob)
 
 
+# ============================================================
+# Fix: rename the "Brand New" module config display string to "Basic" (Issue #73).
+#
+# Both module config display tables in .rdata (0x5df96c used by TradeEngine::resetModuleFilter /
+# getModuleStatus / populateMechanicModules, and 0x5dfb70 used by TradeLocation::addRandomModules)
+# point to 0x60c78c (`%Brand New). The armaments string at 0x60e824 (`0Brand New, paired with
+# Second Hand in TradeEngine::populateMechanicArmaments) is separate and left untouched.
+# ============================================================
+
+
+def fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Module config label: 'Brand New' -> 'Basic'"
+    va = 0x0060C78C
+    old = b"`%Brand New\x00"
+    new = b"`%Basic\x00\x00\x00\x00\x00"
+    assert len(old) == len(new)
+    if verify_site(data, pe, va, old, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+    off = _checked_offset(pe, va)
+    data[off:off + len(new)] = new
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor
+
+
+# ============================================================
+# Fix: turning off EMCON restores IFF if it was active before EMCON (Issue #39).
+#
+# ShipInterface::doActiveEMCONMode clears SystemManager::iffActive (byte [esi+0x40]+0x34) without saving
+# whether IFF was on, so doDeactivateEMCONMode leaves IFF off.  Save the previous state in a 1-byte
+# static in .ptch (addressed PIC via call $+5 / pop) and restore it when deactivating EMCON.  Client only.
+# ============================================================
+
+
+def fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "EMCON deactivation restores IFF if it was active before EMCON"
+    ACTIVE_SITE = 0x004E0026      # mov eax,[esi+0x40]; push -1; push 3
+    DEACT_SITE = 0x004E015E       # mov ecx,[esi+0x40]; xor edi,edi
+    if (verify_site(data, pe, ACTIVE_SITE, bytes.fromhex("8B46406AFF6A03"), f"{label} (activate)") is None
+            or verify_site(data, pe, DEACT_SITE, bytes.fromhex("8B4E4033FF"), f"{label} (deactivate)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    saved_iff_va = ptch_va + cave_cursor
+    save_stub_va = saved_iff_va + 4
+
+    save_stub = bytearray()
+    save_stub += bytes.fromhex("8B46408A5034E80000000059")
+    base_va = save_stub_va + len(save_stub) - 1
+    save_stub += b"\x88\x91" + struct.pack("<i", saved_iff_va - base_va)
+    save_stub += bytes.fromhex("6AFF6A03")
+    save_stub += b"\xE9" + struct.pack("<i", (ACTIVE_SITE + 7) - (save_stub_va + len(save_stub) + 5))
+
+    restore_stub_va = save_stub_va + len(save_stub)
+    restore_stub = bytearray()
+    restore_stub += bytes.fromhex("8B4E40E80000000058")
+    base2_va = restore_stub_va + len(restore_stub) - 1
+    disp2 = struct.pack("<i", saved_iff_va - base2_va)
+    restore_stub += b"\x8A\x90" + disp2
+    restore_stub += bytes.fromhex("84D2740B")
+    restore_stub += b"\xC6\x80" + disp2 + b"\x00"
+    restore_stub += bytes.fromhex("C6413401")
+    restore_stub += bytes.fromhex("33FF")
+    restore_stub += b"\xE9" + struct.pack("<i", (DEACT_SITE + 5) - (restore_stub_va + len(restore_stub) + 5))
+
+    blob = bytes(4) + save_stub + restore_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_act = _checked_offset(pe, ACTIVE_SITE)
+    data[off_act:off_act + 7] = b"\xE9" + struct.pack("<i", save_stub_va - (ACTIVE_SITE + 5)) + b"\x90\x90"
+    off_deact = _checked_offset(pe, DEACT_SITE)
+    data[off_deact:off_deact + 5] = b"\xE9" + struct.pack("<i", restore_stub_va - (DEACT_SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: docking no longer force-connects disconnected or open modules (Issue #62).
+#
+# Ship::setDocked unconditionally loops over every ShipModule and calls connectToShip (0x4aeb30 client /
+# 0x4ae9f0 server) whenever stayInEmcon is false -- even if the ship was not in EMCON, or if a module
+# is open in engineering (shield [ecx+0x63]!=0, panel [ecx+0x1c]!=0, or any bolt [ecx+0x1e..0x21]==0).
+# Only run the EMCON-restore loop when the ship was actually in EMCON, and skip open modules.
+# ============================================================
+
+
+def fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=False):
+    label = "Docking does not force-connect disconnected or open modules"
+    if server:
+        CHECK_SITE, SKIP_TARGET, CALL_SITE, CONNECT_FN = 0x005119E2, 0x00511A21, 0x00511A0B, 0x004AE9F0
+        exp_check = bytes.fromhex("8A5D1084DB7538")
+    else:
+        CHECK_SITE, SKIP_TARGET, CALL_SITE, CONNECT_FN = 0x00512265, 0x005122A8, 0x00512290, 0x004AEB30
+        exp_check = bytes.fromhex("8A5D1084DB753C")
+    if (verify_site(data, pe, CHECK_SITE, exp_check, f"{label} (emcon check)") is None
+            or verify_site(data, pe, CALL_SITE, b"\xE8" + struct.pack("<i", CONNECT_FN - (CALL_SITE + 5)),
+                           f"{label} (connect call)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    emcon_stub_va = ptch_va + cave_cursor
+    emcon_stub = bytearray()
+    emcon_stub += bytes.fromhex("8A5D1084DB0F85")
+    emcon_stub += struct.pack("<i", SKIP_TARGET - (emcon_stub_va + len(emcon_stub) + 4))
+    emcon_stub += bytes.fromhex("80BEE4000000000F84")
+    emcon_stub += struct.pack("<i", SKIP_TARGET - (emcon_stub_va + len(emcon_stub) + 4))
+    emcon_stub += b"\xE9" + struct.pack("<i", (CHECK_SITE + 7) - (emcon_stub_va + len(emcon_stub) + 5))
+
+    guard_stub_va = emcon_stub_va + len(emcon_stub)
+    guard_stub = bytearray()
+    guard_stub += bytes.fromhex("80796300751980791C00751333C0807C011E00740B4083F8047CF4")
+    guard_stub += b"\xE9" + struct.pack("<i", CONNECT_FN - (guard_stub_va + len(guard_stub) + 5))
+    guard_stub += bytes.fromhex("C20400")
+
+    blob = emcon_stub + guard_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_chk = _checked_offset(pe, CHECK_SITE)
+    data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", emcon_stub_va - (CHECK_SITE + 5)) + b"\x90\x90"
+    off_call = _checked_offset(pe, CALL_SITE)
+    data[off_call:off_call + 5] = b"\xE8" + struct.pack("<i", guard_stub_va - (CALL_SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -3628,6 +3760,7 @@ def patch_server_exe(exe_path):
     cave_cursor = fix_weapon_spinup(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
     cave_cursor = fix_behaviour_uninitialised_stealth(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
     cave_cursor = fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
+    cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
 
     # --- PLUGIN HOOK (the user already chose variants in begin_run) ---
     cave_cursor = _plugin_call("apply_exe_fixes", data, pe, ptch_va, ptch_off, cave_cursor,
@@ -5037,6 +5170,9 @@ def main():
     cave_cursor = fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_depot_hail(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
 
     # --- PLUGIN HOOK ---
     if gog:
