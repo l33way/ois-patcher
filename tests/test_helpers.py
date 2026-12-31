@@ -103,6 +103,161 @@ class DataFixTests(unittest.TestCase):
             )
         )
 
+    def test_power_supply_modules_drop_lowpoweruse_config(self):
+        for filename in ("modules_batteries.txt", "modules_solar.txt", "modules_generators.txt"):
+            entries = [e for e in apply_data_fixes.FIXES[filename] if "configuration=lowpoweruse," in e[1]]
+            self.assertTrue(entries)
+            for count, _old_line, new_line in entries:
+                self.assertEqual(count, 1)
+                self.assertEqual(new_line, "")
+
+    def test_navcom_boost_configs_use_ak_xta_40(self):
+        entries = apply_data_fixes.FIXES["modules_navcom.txt"]
+        self.assertTrue(entries)
+        for _count, old_line, new_line in entries:
+            self.assertTrue(old_line.startswith("configuration=boost,"))
+            self.assertTrue(new_line.startswith("configuration=boost,"))
+            self.assertNotIn(",60,", new_line)
+            self.assertNotIn(",61,", new_line)
+            self.assertNotIn(",62,", new_line)
+            self.assertIn(",63", new_line)
+
+    def test_kijd10_boost_and_defence_configs_are_populated(self):
+        entries = apply_data_fixes.FIXES["modules_jumpdrive.txt"]
+        self.assertEqual(len(entries), 2)
+        _c1, old_boost, new_boost = entries[0]
+        self.assertIn(",-1,13,-1,", old_boost)
+        self.assertEqual(new_boost, "configuration=boost,91,13,13,13,13,52,52,52,52,-1\n")
+        _c2, old_def, new_def = entries[1]
+        self.assertIn(",-1,", old_def)
+        self.assertNotIn("-1", new_def)
+        self.assertTrue(new_def.endswith(",73\n"))
+
+    def test_two_sisters_moved_clear_of_sector_box(self):
+        entries = apply_data_fixes.FIXES["galaxy.txt"]
+        self.assertEqual(entries, [(1, "    locationx=+320\n    locationy=+100\n", "    locationx=+320\n    locationy=+130\n")])
+
+    def test_engineering_terminal_matches_component_storage_size(self):
+        for fn in ("enceladus_engineering.txt", "ceres3_engineering.txt", "proxima_engineering.txt"):
+            entries = apply_data_fixes.FIXES[fn]
+            self.assertEqual(len(entries), 1)
+            _count, old_line, new_line = entries[0]
+            self.assertIn("screenwidth=256", old_line)
+            self.assertIn("screenheight=192", old_line)
+            self.assertIn("screenwidth=320", new_line)
+            self.assertIn("screenheight=240", new_line)
+
+    def test_add_missing_module_emails_populates_purchasable_modules(self):
+        assets_dir = ROOT.parent / "assets"
+        if not assets_dir.is_dir():
+            self.skipTest("game assets/ folder not present")
+        import re
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_dir = Path(tmp)
+            added = apply_data_fixes.add_missing_module_emails(assets_dir, mod_dir)
+            self.assertEqual(added, 70)
+            for src in sorted(assets_dir.glob("modules_*.txt")):
+                if src.name == "modules_npc.txt":
+                    continue
+                dst = mod_dir / src.name
+                text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+                for block in text.split("begin module")[1:]:
+                    bv = re.search(r"basevalue=(\d+)", block)
+                    if bv and int(bv.group(1)) > 0:
+                        self.assertRegex(block, r"(?m)^email=.+", f"{src.name} missing email")
+
+    def test_real_assets_module_configs_when_available(self):
+        assets_dir = ROOT.parent / "assets"
+        if not assets_dir.is_dir():
+            self.skipTest("game assets/ folder not present")
+        import re
+
+        comps = {}
+        for block in (assets_dir / "components.txt").read_text(encoding="utf-8").split("begin component")[1:]:
+            cid = re.search(r"id=(\S+)", block)
+            ct = re.search(r"classtype=(\S+)", block)
+            if cid and ct:
+                comps[int(cid.group(1))] = ct.group(1)
+
+        ifaces_text = (assets_dir / "compinterfaces.txt").read_text(encoding="utf-8")
+        ifaces_text = apply_data_fixes._apply_line_fixes(ifaces_text, apply_data_fixes.FIXES["compinterfaces.txt"])
+        self.assertIsNotNone(ifaces_text)
+        assert ifaces_text is not None
+        ifaces = {}
+        for block in ifaces_text.split("begin componentinterface")[1:]:
+            mid = re.search(r"id=(\S+)", block)
+            slots = re.findall(r"componentslot=([^,\r\n]+)", block)
+            if mid:
+                ifaces[mid.group(1)] = slots
+
+        # Issue #76: power-supplying modules must not have lowpoweruse configs.
+        for fn in ("modules_batteries.txt", "modules_solar.txt", "modules_generators.txt"):
+            fixed = apply_data_fixes._apply_line_fixes(
+                (assets_dir / fn).read_text(encoding="utf-8"),
+                apply_data_fixes.FIXES[fn],
+            )
+            self.assertIsNotNone(fixed, fn)
+            assert fixed is not None
+            self.assertNotIn("configuration=lowpoweruse,", fixed, fn)
+
+        # Issue #77: check all purchasable module files for slot-count, part-type, and boost microcomp (63).
+        for path in sorted(assets_dir.glob("modules_*.txt")):
+            fn = path.name
+            if fn == "modules_npc.txt":
+                continue
+            text = path.read_text(encoding="utf-8")
+            if fn in apply_data_fixes.FIXES:
+                text = apply_data_fixes._apply_line_fixes(text, apply_data_fixes.FIXES[fn])
+                self.assertIsNotNone(text, fn)
+                assert text is not None
+            for block in text.split("begin module")[1:]:
+                mid = re.search(r"id=(\S+)", block)
+                if not mid:
+                    continue
+                m = mid.group(1)
+                slots = ifaces[m]
+                for cname, cvals in re.findall(r"^configuration=([^,\r\n]+),([^\r\n]+)", block, re.M):
+                    vals = [int(x) for x in cvals.split(",")]
+                    self.assertEqual(len(vals), len(slots), f"{fn} {m} {cname}")
+                    for idx, (slot_type, comp_id) in enumerate(zip(slots, vals)):
+                        if comp_id != -1:
+                            self.assertEqual(comps.get(comp_id), slot_type, f"{fn} {m} {cname}[{idx}]")
+                        if cname == "boost" and slot_type == "microcomp" and comp_id != -1:
+                            self.assertEqual(comp_id, 63, f"{fn} {m} boost microcomp[{idx}]")
+                        if m == "kijd10" and cname == "defence":
+                            self.assertNotEqual(comp_id, -1, f"kijd10 defence[{idx}]")
+                        if m == "kijd10" and cname == "boost" and slot_type in ("hapnode", "tasconverter"):
+                            self.assertNotEqual(comp_id, -1, f"kijd10 boost[{idx}]")
+
+
+class ExePatchTests(unittest.TestCase):
+    def test_fix_brand_new_config_label_replaces_and_skips_on_mismatch(self):
+        class FakeSection:
+            VirtualAddress = 0x200000
+            Misc_VirtualSize = 0x20000
+            SizeOfRawData = 0x20000
+            PointerToRawData = 0x200000
+
+        class FakePE:
+            sections = [FakeSection()]
+
+        ois_patcher.FIXES_APPLIED.clear()
+        ois_patcher.FIXES_SKIPPED.clear()
+        buf = bytearray(0x220000)
+        off = 0x60C78C - 0x400000
+        buf[off:off + 12] = b"`%Brand New\x00"
+
+        cursor = ois_patcher.fix_brand_new_config_label(buf, FakePE(), 0, 0, 0)
+        self.assertEqual(cursor, 0)
+        self.assertEqual(buf[off:off + 12], b"`%Basic\x00\x00\x00\x00\x00")
+        self.assertEqual(len(ois_patcher.FIXES_APPLIED), 1)
+        self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 0)
+
+        # Re-running on already-patched buffer skips cleanly.
+        cursor = ois_patcher.fix_brand_new_config_label(buf, FakePE(), 0, 0, 0)
+        self.assertEqual(cursor, 0)
+        self.assertEqual(len(ois_patcher.FIXES_SKIPPED), 1)
+
 
 class VersionTests(unittest.TestCase):
     def test_dev_versions_sort_before_their_release(self):

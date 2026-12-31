@@ -232,7 +232,7 @@ SERVER_FIXES_SKIPPED: list[str] = []
 # already patched" refusal means "you already ran this exact version" or
 # "an older version patched this -- restore the backup and re-run to
 # upgrade", instead of one generic message either way.
-PATCHER_VERSION = "0.4.3_dev1"
+PATCHER_VERSION = "0.4.3"
 VERSION_MARKER_PREFIX = b"OISPATCH:"
 VERSION_MARKER_SIZE = 64  # reserved bytes at the start of .ptch's raw data
 BACKUP_SUFFIX = ".original-backup"
@@ -3447,6 +3447,290 @@ def fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(blob)
 
 
+# ============================================================
+# Fix: rename the "Brand New" module config display string to "Basic" (Issue #73).
+#
+# Both module config display tables in .rdata (0x5df96c used by TradeEngine::resetModuleFilter /
+# getModuleStatus / populateMechanicModules, and 0x5dfb70 used by TradeLocation::addRandomModules)
+# point to 0x60c78c (`%Brand New). The armaments string at 0x60e824 (`0Brand New, paired with
+# Second Hand in TradeEngine::populateMechanicArmaments) is separate and left untouched.
+# ============================================================
+
+
+def fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Module config label: 'Brand New' -> 'Basic'"
+    va = 0x0060C78C
+    old = b"`%Brand New\x00"
+    new = b"`%Basic\x00\x00\x00\x00\x00"
+    assert len(old) == len(new)
+    if verify_site(data, pe, va, old, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+    off = _checked_offset(pe, va)
+    data[off:off + len(new)] = new
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor
+
+
+# ============================================================
+# Fix: turning off EMCON restores IFF if it was active before EMCON (Issue #39).
+#
+# ShipInterface::doActiveEMCONMode clears SystemManager::iffActive (byte [esi+0x40]+0x34) without saving
+# whether IFF was on, so doDeactivateEMCONMode leaves IFF off.  Save the previous state in a 1-byte
+# static in .ptch (addressed PIC via call $+5 / pop) and restore it when deactivating EMCON.  Client only.
+# ============================================================
+
+
+def fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "EMCON deactivation restores IFF if it was active before EMCON"
+    ACTIVE_SITE = 0x004E0026      # mov eax,[esi+0x40]; push -1; push 3
+    DEACT_SITE = 0x004E015E       # mov ecx,[esi+0x40]; xor edi,edi
+    if (verify_site(data, pe, ACTIVE_SITE, bytes.fromhex("8B46406AFF6A03"), f"{label} (activate)") is None
+            or verify_site(data, pe, DEACT_SITE, bytes.fromhex("8B4E4033FF"), f"{label} (deactivate)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    saved_iff_va = ptch_va + cave_cursor
+    save_stub_va = saved_iff_va + 4
+
+    save_stub = bytearray()
+    save_stub += bytes.fromhex("8B46408A5034E80000000059")
+    base_va = save_stub_va + len(save_stub) - 1
+    save_stub += b"\x88\x91" + struct.pack("<i", saved_iff_va - base_va)
+    save_stub += bytes.fromhex("6AFF6A03")
+    save_stub += b"\xE9" + struct.pack("<i", (ACTIVE_SITE + 7) - (save_stub_va + len(save_stub) + 5))
+
+    restore_stub_va = save_stub_va + len(save_stub)
+    restore_stub = bytearray()
+    restore_stub += bytes.fromhex("8B4E40E80000000058")
+    base2_va = restore_stub_va + len(restore_stub) - 1
+    disp2 = struct.pack("<i", saved_iff_va - base2_va)
+    restore_stub += b"\x8A\x90" + disp2
+    restore_stub += bytes.fromhex("84D2740B")
+    restore_stub += b"\xC6\x80" + disp2 + b"\x00"
+    restore_stub += bytes.fromhex("C6413401")
+    restore_stub += bytes.fromhex("33FF")
+    restore_stub += b"\xE9" + struct.pack("<i", (DEACT_SITE + 5) - (restore_stub_va + len(restore_stub) + 5))
+
+    blob = bytes(4) + save_stub + restore_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_act = _checked_offset(pe, ACTIVE_SITE)
+    data[off_act:off_act + 7] = b"\xE9" + struct.pack("<i", save_stub_va - (ACTIVE_SITE + 5)) + b"\x90\x90"
+    off_deact = _checked_offset(pe, DEACT_SITE)
+    data[off_deact:off_deact + 5] = b"\xE9" + struct.pack("<i", restore_stub_va - (DEACT_SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: docking no longer force-connects disconnected or open modules (Issue #62).
+#
+# Ship::setDocked unconditionally loops over every ShipModule and calls connectToShip (0x4aeb30 client /
+# 0x4ae9f0 server) whenever stayInEmcon is false -- even if the ship was not in EMCON, or if a module
+# is open in engineering (shield [ecx+0x63]!=0, panel [ecx+0x1c]!=0, or any bolt [ecx+0x1e..0x21]==0).
+# Only run the EMCON-restore loop when the ship was actually in EMCON, and skip open modules.
+# ============================================================
+
+
+def fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=False):
+    label = "Docking does not force-connect disconnected or open modules"
+    if server:
+        CHECK_SITE, SKIP_TARGET, CALL_SITE, CONNECT_FN = 0x005119E2, 0x00511A21, 0x00511A0B, 0x004AE9F0
+        exp_check = bytes.fromhex("8A5D1084DB7538")
+    else:
+        CHECK_SITE, SKIP_TARGET, CALL_SITE, CONNECT_FN = 0x00512265, 0x005122A8, 0x00512290, 0x004AEB30
+        exp_check = bytes.fromhex("8A5D1084DB753C")
+    if (verify_site(data, pe, CHECK_SITE, exp_check, f"{label} (emcon check)") is None
+            or verify_site(data, pe, CALL_SITE, b"\xE8" + struct.pack("<i", CONNECT_FN - (CALL_SITE + 5)),
+                           f"{label} (connect call)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    emcon_stub_va = ptch_va + cave_cursor
+    emcon_stub = bytearray()
+    emcon_stub += bytes.fromhex("8A5D1084DB0F85")
+    emcon_stub += struct.pack("<i", SKIP_TARGET - (emcon_stub_va + len(emcon_stub) + 4))
+    emcon_stub += bytes.fromhex("80BEE4000000000F84")
+    emcon_stub += struct.pack("<i", SKIP_TARGET - (emcon_stub_va + len(emcon_stub) + 4))
+    emcon_stub += b"\xE9" + struct.pack("<i", (CHECK_SITE + 7) - (emcon_stub_va + len(emcon_stub) + 5))
+
+    guard_stub_va = emcon_stub_va + len(emcon_stub)
+    guard_stub = bytearray()
+    guard_stub += bytes.fromhex("80796300751980791C00751333C0807C011E00740B4083F8047CF4")
+    guard_stub += b"\xE9" + struct.pack("<i", CONNECT_FN - (guard_stub_va + len(guard_stub) + 5))
+    guard_stub += bytes.fromhex("C20400")
+
+    blob = emcon_stub + guard_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_chk = _checked_offset(pe, CHECK_SITE)
+    data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", emcon_stub_va - (CHECK_SITE + 5)) + b"\x90\x90"
+    off_call = _checked_offset(pe, CALL_SITE)
+    data[off_call:off_call + 5] = b"\xE8" + struct.pack("<i", guard_stub_va - (CALL_SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: News list highlights the first article on initial open (Issue #47).
+#
+# EmailManager::showNews passes `this->currentNewsIndex` (`[esi]`, which starts at -1) as
+# TextEngine::showList's `selectedIndex` parameter.  When `selectedIndex == -1`, showList leaves
+# `TextEngine::selectedListItem` untouched (-1), so no star marker appears and Enter errors out.
+# Clamp negative `selectedIndex` to 0 so the first article is selected on initial open while
+# preserving the index when returning from reading a later article.  Client only.
+# ============================================================
+
+
+def fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "News list selects the first article on initial open"
+    SITE = 0x004B5823             # lea eax,[ebp-0x4c]; push dword ptr [esi]
+    if verify_site(data, pe, SITE, bytes.fromhex("8D45B4FF36"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    # stub:
+    #   mov eax, [esi]          (currentNewsIndex; may be -1 or >= count if uninitialized/stale)
+    #   mov ecx, [esi+0x38]
+    #   sub ecx, [esi+0x34]
+    #   sar ecx, 2              (article count)
+    #   cmp eax, ecx            (unsigned: catches both < 0 and >= count)
+    #   jb ok
+    #   xor eax, eax
+    # ok:
+    #   pop edx
+    #   push eax
+    #   lea eax, [ebp-0x4c]
+    #   jmp edx
+    stub = bytes.fromhex("8B068B4E382B4E34C1F9023BC1720233C05A508D45B4FFE2")
+    blob = stub + b"\x90" * (-len(stub) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 5] = b"\xE8" + struct.pack("<i", stub_va - (SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: disable/grey out Connect button while a module is open in Engineering (Issue #67).
+#
+# ShipData::checkPwrCurrentModuleOff (PWR_CURRENT_MODULE_OFF) only checked `[eax+0x63] == 0`
+# (disconnected), unlike checkEngModuleCanBeConnected which also requires the front panel
+# `[eax+0x1c] == 0` and all 4 bolts `[eax+0x1e..0x21] != 0`.  Checking those same conditions here
+# causes ui_generic.txt's existing `greyedbutton` (!PWR_CURRENT_MODULE_OFF) to disable Connect
+# whenever the module is open or unbolted.  Client only.
+# ============================================================
+
+
+def fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Power/Connect button stays greyed out while module is open in Engineering"
+    SITE = 0x004D3AD3             # cmp byte [eax+0x63], 0; sete bl; jmp 0x4d3ade
+    if verify_site(data, pe, SITE, bytes.fromhex("807863000F94C3EB02"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    # stub (eax = ShipModule*):
+    #   cmp byte [eax+0x63], 0 / jne off_fail
+    #   cmp byte [eax+0x1c], 0 / jne off_fail
+    #   xor ecx, ecx
+    # loop:
+    #   cmp byte [eax+ecx+0x1e], 0 / je off_fail
+    #   inc ecx / cmp ecx, 4 / jl loop
+    #   mov bl, 1 / jmp SITE + 9
+    # off_fail:
+    #   xor bl, bl / jmp SITE + 9
+    stub = bytearray()
+    stub += bytes.fromhex("80786300751C80781C00751633C9807C081E00740D4183F9047CF3B301")
+    stub += b"\xE9" + struct.pack("<i", (SITE + 9) - (stub_va + len(stub) + 5))
+    off_fail_off = len(stub)
+    stub += bytes.fromhex("32DB")
+    stub += b"\xE9" + struct.pack("<i", (SITE + 9) - (stub_va + len(stub) + 5))
+    assert stub[5] == off_fail_off - 6 and stub[11] == off_fail_off - 12 and stub[20] == off_fail_off - 21
+
+    blob = bytes(stub) + b"\x90" * (-len(stub) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 9] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90\x90\x90\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: rebuild TopBar tabs when tab visibility changes without invalidating the active tab (Issue #48).
+#
+# RoomObject::recheckTabs updates each tab's `valid` byte ([ebx+ecx+0x4]) and only calls
+# resetScreen/resetTopBars if the *active* tab became invalid.  When other tabs (e.g. Helm,
+# Weapons, Cargo) become valid while the active tab (e.g. Dock Con) stays valid, recheckTabs
+# returns without rebuilding TopBar, leaving the monitor showing only one tab until clicked twice.
+# Track a `changed` flag in [ebp-0x5] (unused stack space from `sub esp, 0xc`) and call
+# RoomObject::resetTopBars(false) whenever any tab's visibility changed.  Client only.
+# ============================================================
+
+
+def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Screen tabs rebuild TopBar when tab visibility changes"
+    INIT_SITE = 0x0053DB95        # mov edi,[esi+0x394]; xor ecx,ecx
+    CHG_SITE = 0x0053DC0D         # cmp al,[ebx+ecx+0x4]; je +4; mov [ebx+ecx+0x4],al
+    CHK_SITE = 0x0053DC4C         # cmp byte [edi+eax*8+0x4],0; jne 0x53dcc6
+    DONE_TARGET = 0x0053DCC6
+    RESET_TOPBARS = 0x0053D390
+    if (verify_site(data, pe, INIT_SITE, bytes.fromhex("8BBE9403000033C9"), f"{label} (init)") is None
+            or verify_site(data, pe, CHG_SITE, bytes.fromhex("3A440B04740488440B04"), f"{label} (change)") is None
+            or verify_site(data, pe, CHK_SITE, bytes.fromhex("807CC704007573"), f"{label} (check)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    init_va = ptch_va + cave_cursor
+    init_stub = bytearray(bytes.fromhex("C645FB008BBE9403000033C9"))
+    init_stub += b"\xE9" + struct.pack("<i", (INIT_SITE + 8) - (init_va + len(init_stub) + 5))
+
+    chg_va = init_va + len(init_stub)
+    chg_stub = bytearray(bytes.fromhex("3A440B040F84"))
+    chg_stub += struct.pack("<i", (CHG_SITE + 10) - (chg_va + len(chg_stub) + 4))
+    chg_stub += bytes.fromhex("88440B04C645FB01")
+    chg_stub += b"\xE9" + struct.pack("<i", (CHG_SITE + 10) - (chg_va + len(chg_stub) + 5))
+
+    chk_va = chg_va + len(chg_stub)
+    chk_stub = bytearray(bytes.fromhex("807CC704000F84"))
+    chk_stub += struct.pack("<i", (CHK_SITE + 7) - (chk_va + len(chk_stub) + 4))
+    chk_stub += bytes.fromhex("807DFB000F84")
+    chk_stub += struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 4))
+    chk_stub += bytes.fromhex("6A008BCE")
+    chk_stub += b"\xE8" + struct.pack("<i", RESET_TOPBARS - (chk_va + len(chk_stub) + 5))
+    chk_stub += b"\xE9" + struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 5))
+
+    blob = init_stub + chg_stub + chk_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_init = _checked_offset(pe, INIT_SITE)
+    data[off_init:off_init + 8] = b"\xE9" + struct.pack("<i", init_va - (INIT_SITE + 5)) + b"\x90\x90\x90"
+    off_chg = _checked_offset(pe, CHG_SITE)
+    data[off_chg:off_chg + 10] = b"\xE9" + struct.pack("<i", chg_va - (CHG_SITE + 5)) + b"\x90" * 5
+    off_chk = _checked_offset(pe, CHK_SITE)
+    data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", chk_va - (CHK_SITE + 5)) + b"\x90\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -3628,6 +3912,7 @@ def patch_server_exe(exe_path):
     cave_cursor = fix_weapon_spinup(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
     cave_cursor = fix_behaviour_uninitialised_stealth(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
     cave_cursor = fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
+    cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
 
     # --- PLUGIN HOOK (the user already chose variants in begin_run) ---
     cave_cursor = _plugin_call("apply_exe_fixes", data, pe, ptch_va, ptch_off, cave_cursor,
@@ -5037,6 +5322,12 @@ def main():
     cave_cursor = fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_depot_hail(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor)
 
     # --- PLUGIN HOOK ---
     if gog:

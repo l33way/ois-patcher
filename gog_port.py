@@ -139,6 +139,14 @@ DERIVED = {
     # fix_depot_hail and fix_spinup_label (written after the GOG exe arrived; same alignment run)
     0x43116f: 0x43116f, 0x431174: 0x431174, 0x4311b3: 0x4311b3, 0x4f1192: 0x4f1172, 0x4f1758: 0x4f1738,
     0x6188f0: 0x61779c,
+    # fix_brand_new_config_label (Issue #73)
+    0x60c78c: 0x60b5e4,
+    # fix_emcon_restore_iff (Issue #39)
+    0x4e0026: 0x4dfff6, 0x4e015e: 0x4e012e,
+    # fix_pwr_connect_open_module_guard (Issue #67)
+    0x4d3ad3: 0x4d3aa3,
+    # fix_recheck_tabs_rebuild_topbar (Issue #48)
+    0x53db95: 0x53ccb5, 0x53dc0d: 0x53cd2d, 0x53dc4c: 0x53cd6c, 0x53dcc6: 0x53cde6, 0x53d390: 0x53c4b0,
 }
 MAP.update(DERIVED)
 
@@ -156,13 +164,16 @@ PORTED = [
     "fix_jump_range_rating", "fix_solar_range_rating", "fix_sensor_ratings", "fix_resolution_list_duplicates",
     "fix_mail_select_out_of_range", "fix_config_blank_line_log", "fix_eng_move_empty_slot",
     "fix_free_station_undock_permission", "fix_depot_hail", "fix_spinup_label",
+    "fix_brand_new_config_label", "fix_emcon_restore_iff", "fix_pwr_connect_open_module_guard",
+    "fix_recheck_tabs_rebuild_topbar",
 ]
 
 # Client fixes that need no table: their code and data sit at the same addresses in both builds (they applied on GOG before
 # the port existed).
 NATIVE = ["fix_burnvector_travelstate", "fix_burnvector_singularity", "fix_allstop_docked_writeguard",
           "fix_showlist_backup_clobber", "fix_pds_torpedoes", "fix_forced_conversation_first_option",
-          "fix_autopilot_overshoot", "fix_autopilot_cruise_burn", "fix_behaviour_uninitialised_stealth"]
+          "fix_autopilot_overshoot", "fix_autopilot_cruise_burn", "fix_behaviour_uninitialised_stealth",
+          "fix_dock_open_module_stay_off", "fix_news_initial_selection"]
 
 # Client fixes added after the port was made. Their Steam addresses are not known to be right for GOG, so on GOG they are
 # skipped (label shown in the summary) instead of being applied blind.

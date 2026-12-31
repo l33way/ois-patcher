@@ -195,19 +195,19 @@ FIXES = {
     "modules_ladar.txt": [
         (1,
          "configuration=new,100,80,80,20,40,40,70,50,70\n",
-         "configuration=new,80,80,20,40,40,70,50,70\n"),
+         "configuration=new,80,80,20,40,40,50,70,50\n"),
         (1,
          "configuration=stealth,103,-1,80,24,44,44,-1,-1,71\n",
-         "configuration=stealth,-1,80,24,44,44,-1,-1,71\n"),
+         "configuration=stealth,-1,80,24,44,44,-1,-1,54\n"),
         (1,
          "configuration=lowpoweruse,103,-1,81,22,43,43,-1,-1,72\n",
-         "configuration=lowpoweruse,-1,81,22,43,43,-1,-1,72\n"),
+         "configuration=lowpoweruse,-1,81,22,43,43,-1,-1,52\n"),
         (1,
          "configuration=boost,102,-1,80,22,43,43,-1,-1,70\n",
-         "configuration=boost,-1,80,22,43,43,-1,-1,70\n"),
+         "configuration=boost,-1,80,22,43,43,-1,-1,52\n"),
         (1,
          "configuration=defence,101,83,83,23,43,43,73,53,73\n",
-         "configuration=defence,83,83,23,43,43,73,53,73\n"),
+         "configuration=defence,83,83,23,43,43,53,73,53\n"),
 
         (1,
          "configuration=new,100,80,80,20,50,70,50,30,30\n",
@@ -528,6 +528,153 @@ FIXES = {
          "The NM/60 on a stock Ceres and the SNM/50 draw every nebula the same blue, and the green screens (NM/80, NM/99, "
          "SNM/40, SNM/66) draw them all green, so on those you can't tell a safe nebula from a deadly one.^^"),
     ],
+
+    # Issue #71: power-supplying modules (batteries, solar wings, generators/reactors) should not roll
+    # as "Low Power Use" in shops.
+    "modules_batteries.txt": [
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,-1,-1,22,-1,-1,-1,52,-1,22,-1,-1,-1,52,-1,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,-1,-1,22,-1,-1,-1,52,-1,22,-1,-1,-1,-1,22,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,-1,-1,22,-1,-1,22,-1,-1,-1,-1,22,-1,-1,22,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,33,-1,52,-1,22,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,33,-1,52,-1,52,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,33,-1,52,-1,22,-1,33,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,33,-1,52,-1,52,-1,22,22,-1,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,33,-1,-1,-1,-1,-1,-1,-1,-1,-1,11,11,11,11\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,-1,-1,-1,-1,-1,-1,-1,-1,11,11,11,11,43,43\n", ""),
+    ],
+    "modules_solar.txt": [
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,22,52,22,22,22\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,22,52,22,33,33\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,22,52,22,33,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,52,-1,33,33,33\n", ""),
+    ],
+    "modules_generators.txt": [
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,33,33,33,43,-1,-1,-1,-1,-1,-1,-1,-1,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,33,33,43,-1,-1,-1,-1,-1,-1,-1,-1,-1,43,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,33,33,43,-1,-1,-1,-1,-1,-1,-1,-1,43,-1,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,33,-1,-1,22,52,-1,-1,43,-1,52,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,22,-1,-1,52,-1,-1,43,-1,52,22,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,22,-1,-1,52,-1,-1,52,22,-1,-1,22\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,33,-1,-1,43,-1,52,22,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,33,-1,-1,52,22,-1,33,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,-1,52,22,-1,33,-1,43,-1\n", ""),
+        # Issue #77: mkiv defence slot[10] had 23 (clusterm) instead of 53 (tasconverter).
+        (1, "configuration=defence,115,34,34,34,34,42,23,23,23,23,23,53,53,53,73\n",
+            "configuration=defence,115,34,34,34,34,42,23,23,23,23,53,53,53,53,73\n"),
+    ],
+
+    # Issue #77: scm2 had roaut (30/33/34/35) in tasconverter slots [2] and [3] instead of 50/52/53/54.
+    "modules_cms.txt": [
+        (1,
+         "configuration=new,60,60,30,30,20,20,-1,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,60,35,-1,-1,24,-1,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,61,33,-1,-1,22,-1,-1,22\n"
+         "#Efficiency\n"
+         "#configuration=boost,63,63,33,-1,-1,22,-1,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,60,34,34,23,23,73,23,23\n",
+         "configuration=new,60,60,50,50,20,20,-1,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,60,54,-1,-1,24,-1,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,61,52,-1,-1,22,-1,-1,22\n"
+         "#Efficiency\n"
+         "#configuration=boost,63,63,33,-1,-1,22,-1,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,60,53,53,23,23,73,23,23\n"),
+    ],
+
+    # Issue #72: boost configs should use AK-XTA-40 (63, +18% eff) in populated microcomp slots.
+    # NavComs had 60/61/62 (and nvt1 had 61, 62 instead of 63, 63).
+    "modules_navcom.txt": [
+        (1, "configuration=boost,60,50,20,30,-1,40,-1,-1\n",
+            "configuration=boost,63,50,20,30,-1,40,-1,-1\n"),
+        (1, "configuration=boost,61,33,33,43,43,-1\n",
+            "configuration=boost,63,33,33,43,43,-1\n"),
+        (1, "configuration=boost,61,33,33,43,43,-1,52,52,22,22\n",
+            "configuration=boost,63,33,33,43,43,-1,52,52,22,22\n"),
+        (1, "configuration=boost,61,33,33,-1,52,52,22,22\n",
+            "configuration=boost,63,33,33,-1,52,52,22,22\n"),
+        (1, "configuration=boost,61,33,33,-1,52,52,22,22,33\n",
+            "configuration=boost,63,33,33,-1,52,52,22,22,33\n"),
+        (1, "configuration=boost,61,33,33,-1,52,52,22,22,52,22\n",
+            "configuration=boost,63,33,33,-1,52,52,22,22,52,22\n"),
+        (2, "configuration=boost,61,33,33,-1,52,22,52,22,43\n",
+            "configuration=boost,63,33,33,-1,52,22,52,22,43\n"),
+        (1, "configuration=boost,61,33,33,-1,52,22,52,22,52,52,22,52\n",
+            "configuration=boost,63,33,33,-1,52,22,52,22,52,52,22,52\n"),
+        (1, "configuration=boost,61,33,33,-1,22,52,22,52,52,22,52,22,62,43,43\n",
+            "configuration=boost,63,33,33,-1,22,52,22,52,52,22,52,22,63,43,43\n"),
+        (1, "configuration=boost,61,33,33,-1,22,52,22,52,52,22,52,22,61\n",
+            "configuration=boost,63,33,33,-1,22,52,22,52,52,22,52,22,63\n"),
+        (1, "configuration=boost,61,33,33,-1,22,52,52,22,61,43,43,13,13\n",
+            "configuration=boost,63,33,33,-1,22,52,52,22,63,43,43,13,13\n"),
+    ],
+
+    # Issue #77: Kruger KIJD-10's boost and defence configs were left sparse (-1 in 6 of 9 populated slots),
+    # unlike every other jump drive's defence config, and boost was missing its hapnodes and tasconverters.
+    "modules_jumpdrive.txt": [
+        (1, "configuration=boost,91,-1,13,-1,-1,-1,52,-1,-1,-1\n",
+            "configuration=boost,91,13,13,13,13,52,52,52,52,-1\n"),
+        (1, "configuration=defence,92,-1,14,-1,-1,-1,53,-1,-1,-1\n",
+            "configuration=defence,92,14,14,14,14,53,53,53,53,73\n"),
+    ],
+
+    # Issue #49: Two Sisters at (+320, +100) sits right on the top-left corner of the cluster map's
+    # "Cur. Sect:" box, cutting off the end of its label. Moving it up to +130 clears the box while
+    # staying well below UMS-451 (+195).
+    "galaxy.txt": [
+        (1, "    locationx=+320\n    locationy=+100\n",
+            "    locationx=+320\n    locationy=+130\n"),
+    ],
+
+    # PDL 101 has 10 componentslot= entries in compinterfaces.txt, but all 5 of its configuration=
+    # lines in modules_pds.txt had 12 entries (copied from/shared with pdl111, which has 12 slots).
+    # Trim the 2 extra trailing clusterm entries from pdl101 only.
+    "modules_pds.txt": [
+        (1,
+         "boottime=4\n\n\n\n"
+         "basevalue=4235\n"
+         "#ORIGINAL\n"
+         "configuration=new,60,-1,20,50,50,20,50,50,20,20,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,-1,24,54,-1,-1,-1,54,-1,24,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,-1,22,52,-1,-1,-1,52,-1,22,-1,22\n"
+         "#Efficiency\n"
+         "configuration=boost,63,-1,22,52,-1,-1,-1,52,-1,22,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,73,23,53,53,23,53,53,23,23,23,23\n",
+         "boottime=4\n\n\n\n"
+         "basevalue=4235\n"
+         "#ORIGINAL\n"
+         "configuration=new,60,-1,20,50,50,20,50,50,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,-1,24,54,-1,-1,-1,54,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,-1,22,52,-1,-1,-1,52,-1,22\n"
+         "#Efficiency\n"
+         "configuration=boost,63,-1,22,52,-1,-1,-1,52,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,73,23,53,53,23,53,53,23,23\n"),
+    ],
+
+    # Issue #52: Engineering monitor's component storage tab is 320x240 while its SYS> terminal
+    # tab is 256x192, causing the TopBar tab icons to change size when switching tabs.
+    "enceladus_engineering.txt": [
+        (1, "\tscreen=terminal\n\tscreenwidth=256\n\tscreenheight=192\n",
+            "\tscreen=terminal\n\tscreenwidth=320\n\tscreenheight=240\n"),
+    ],
+    "ceres3_engineering.txt": [
+        (1, "    screen=terminal\n    screenwidth=256\n    screenheight=192\n",
+            "    screen=terminal\n    screenwidth=320\n    screenheight=240\n"),
+    ],
+    "proxima_engineering.txt": [
+        (1, "    screen=terminal\n    screenwidth=256\n    screenheight=192\n",
+            "    screen=terminal\n    screenwidth=320\n    screenheight=240\n"),
+    ],
 }
 
 
@@ -620,6 +767,51 @@ def apply_depots(assets_dir, mod_dst_dir):
         (mod_dst_dir / filename).write_text(out, encoding="utf-8")
         done += 1
     return done
+
+
+_MISSING_EMAIL_TEMPLATES = {
+    "battery": "Thank you for purchasing your {maker} {name} battery module!^^Check your bridge power bars to monitor stored capacity and net power flow, and keep spare batteries healthy so your ship stays powered under heavy load.",
+    "generator": "Thank you for purchasing your {maker} {name} reactor module!^^Remember to monitor your reactor's emissions on the power screen, as higher output increases your thermal and EM signature.",
+    "helm": "Thank you for purchasing your {maker} {name} helm control module!^^Your helm links ship orientation, main drive control, and console tabs together—keep its components repaired so your bridge displays stay online.",
+    "ladar": "Thank you for purchasing your {maker} {name} LADAR module!^^LADAR provides active short-range scanning from your sensor console when you need detailed contact data.",
+    "maindrive": "Thank you for purchasing your {maker} {name} main drive module!^^Adjust your drive power level on the helm screen to balance acceleration against power draw and emissions.",
+    "nav": "Thank you for purchasing your {maker} {name} navigation computer!^^Use your nav screen to plot waypoints, check nebula hazards, and plan sector jumps.",
+    "rcs": "Thank you for purchasing your {maker} {name} RCS thruster module!^^Your reaction control system handles ship rotation—higher thrust turns faster, though firing RCS increases your emissions.",
+    "sensor": "Thank you for purchasing your {maker} {name} sensor suite!^^Monitor your passive sensors to detect and classify contacts before they spot you.",
+}
+
+
+def add_missing_module_emails(assets_dir, mod_dst_dir):
+    """Adds email= lines to purchasable modules that shipped without one (Issue #75)."""
+    assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
+    added = 0
+    for src in sorted(assets_dir.glob("modules_*.txt")):
+        if src.name == "modules_npc.txt":
+            continue
+        dst = mod_dst_dir / src.name
+        text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+        new_blocks, n = [], 0
+        for block in re.split(r"(?m)^(?=begin module\s*$)", text):
+            bv = re.search(r"(?m)^\s*basevalue=(\d+)\s*$", block)
+            mtype = re.search(r"(?m)^\s*type=(\S+)\s*$", block)
+            name = re.search(r"(?m)^\s*name=(.+?)\s*$", block)
+            maker = re.search(r"(?m)^\s*manufacturer=(.+?)\s*$", block)
+            has_email = re.search(r"(?m)^\s*email=", block) is not None
+            if (not has_email and bv and int(bv.group(1)) > 0 and mtype and name and maker
+                    and mtype.group(1) in _MISSING_EMAIL_TEMPLATES):
+                body = _MISSING_EMAIL_TEMPLATES[mtype.group(1)].format(
+                    maker=maker.group(1), name=name.group(1)
+                )
+                replaced, count = re.subn(r"(?m)^(?=end module\b)", f"email={body}\n", block, count=1)
+                if count:
+                    block = replaced
+                    n += 1
+            new_blocks.append(block)
+        if n:
+            mod_dst_dir.mkdir(parents=True, exist_ok=True)
+            dst.write_text("".join(new_blocks), encoding="utf-8")
+            added += n
+    return added
 
 
 def personalise_module_emails(assets_dir, mod_dst_dir):
@@ -759,6 +951,10 @@ def apply_all(assets_dir, mod_dst_dir):
     depots = apply_depots(assets_dir, mod_dst_dir)
     if depots:
         print(f"  [OK] {depots} depots added (repair, rearm and countermeasure refill)")
+
+    added_emails = add_missing_module_emails(assets_dir, mod_dst_dir)
+    if added_emails:
+        print(f"  [OK] {added_emails} module purchase emails added for modules without one")
 
     emails = personalise_module_emails(assets_dir, mod_dst_dir)
     if emails:
