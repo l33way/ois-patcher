@@ -471,8 +471,9 @@ FIXES = {
          "    tabname=Cargo\n    width=256\n    height=192\n    linkto=helm\n"),
     ],
     "ui_mainmenu.txt": [
-        # Remove the dead Send Analytics checkbox (sendanalytics has no network endpoint in ois.exe)
-        # and shift the 4 remaining checkboxes up by 14px to close the gap.
+        # Remove the dead Send Analytics checkbox (sendanalytics has no network endpoint in ois.exe),
+        # shift the 4 remaining checkboxes up by 14px, and expose Name + Skip Intro / Always Show Menu /
+        # Alternate Text Rendering (wired up by fix_options_menu_extras in ois_patcher.py).
         (1,
          "    checkbox=24,127,96,12,SEND_ANALYTICS,`7Send Analytics,SUBMENU_OPTIONS\n"
          "    checkbox=24,141,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
@@ -482,7 +483,12 @@ FIXES = {
          "    checkbox=24,127,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
          "    checkbox=24,141,96,12,NO_CAMERA_MOTION,`7Turn off camera motion,SUBMENU_OPTIONS\n"
          "    checkbox=24,155,96,12,USE_SCROLL_WHEEL,`7Use scroll wheel to zoom out of monitors,SUBMENU_OPTIONS\n"
-         "    checkbox=24,169,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n"),
+         "    checkbox=24,169,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n"
+         "    checkbox=188,127,112,12,SKIP_INTRO,`7Skip Intro,SUBMENU_OPTIONS\n"
+         "    checkbox=188,141,112,12,ALWAYS_SHOW_MENU,`7Always Show Menu,SUBMENU_OPTIONS\n"
+         "    checkbox=188,169,112,12,ALTERNATE_TEXT,`7Alt Text Rendering,SUBMENU_OPTIONS\n"
+         "    text=24,185,40,12,`7Name:,NONE,SUBMENU_OPTIONS\n"
+         "    textbox=64,183,96,MULTI_NAME,12,SUBMENU_OPTIONS\n"),
     ],
 
 

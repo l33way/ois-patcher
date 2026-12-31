@@ -3554,6 +3554,98 @@ def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(new_btn_label)
 
 
+def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
+    """Rename Main Menu Options to 'Options [NEW!]' and wire up SKIP_INTRO / ALWAYS_SHOW_MENU / ALTERNATE_TEXT."""
+    label = "Options menu: 'Options [NEW!]' + Skip Intro / Always Show Menu / Alt Text toggles"
+    btn_va = 0x00529B57
+    btn_str_va = 0x00620D78
+    str_hook_va = 0x004DCE85
+    str_loop_va = 0x004DCE50
+    str_ret_va = 0x004DCE8C
+    bool_hook_va = 0x004DCEE0
+    bool_resume_va = 0x004DCEEA
+    bool_default_va = 0x004DD19B
+    va_skipintro = 0x0065D509
+    va_alwaysshow = 0x0065D505
+    va_alttext = 0x0065D508
+
+    old_btn = b"\x68" + struct.pack("<I", btn_str_va)
+    old_str_hook = bytes.fromhex("83fe437cc633f6")
+    old_bool_hook = b"\x49\x83\xF9\x41\x0F\x87" + struct.pack("<i", bool_default_va - (bool_hook_va + 10))
+    if (verify_site(data, pe, btn_va, old_btn, f"{label} (button)") is None
+            or verify_site(data, pe, str_hook_va, old_str_hook, f"{label} (str_to_id)") is None
+            or verify_site(data, pe, bool_hook_va, old_bool_hook, f"{label} (get_bool_ptr)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    base_va = ptch_va + cave_cursor
+    cave = bytearray()
+
+    def _emit_str(raw: bytes) -> int:
+        va = base_va + len(cave)
+        cave.extend(raw)
+        return va
+
+    btn_label_va = _emit_str(b"Options [NEW!]\x00")
+    s_skip_va = _emit_str(b"SKIP_INTRO\x00")
+    s_always_va = _emit_str(b"ALWAYS_SHOW_MENU\x00")
+    s_alt_va = _emit_str(b"ALTERNATE_TEXT\x00")
+
+    # _cstr_eq(ecx=a, edx=b) -> al=1 if equal else 0; preserves ecx, esi, ebx, edi, ebp
+    cstr_eq_va = base_va + len(cave)
+    cave.extend(bytes.fromhex(
+        "5152"          # push ecx; push edx
+        "8a01"          # mov al, [ecx]
+        "3a02"          # cmp al, [edx]
+        "7508"          # jne +8 (.ne)
+        "84c0"          # test al, al
+        "7408"          # jz +8 (.eq)
+        "4142"          # inc ecx; inc edx
+        "ebf2"          # jmp -14 (.loop)
+        "32c05a59c3"    # .ne: xor al, al; pop edx; pop ecx; ret
+        "b0015a59c3"    # .eq: mov al, 1; pop edx; pop ecx; ret
+    ))
+
+    # cave_str_to_id: extends 0x4dce85 loop tail
+    cave_str_va = base_va + len(cave)
+    cave.extend(b"\x83\xFE\x43")  # cmp esi, 0x43
+    cave.extend(b"\x0F\x8C" + struct.pack("<i", str_loop_va - (base_va + len(cave) + 6)))
+    cave.extend(bytes.fromhex("8d4d0883fb100f43cf"))  # lea ecx,[ebp+8]; cmp ebx,0x10; cmovae ecx,edi
+
+    for str_va, id_val in ((s_skip_va, 0x43), (s_always_va, 0x44), (s_alt_va, 0x45)):
+        cave.extend(b"\xBA" + struct.pack("<I", str_va))
+        cave.extend(b"\xE8" + struct.pack("<i", cstr_eq_va - (base_va + len(cave) + 5)))
+        cave.extend(b"\x84\xC0\x74\x0A")  # test al, al; jz +10
+        cave.extend(b"\xBE" + struct.pack("<I", id_val))  # mov esi, id_val
+        cave.extend(b"\xE9" + struct.pack("<i", str_ret_va - (base_va + len(cave) + 5)))
+
+    cave.extend(b"\x33\xF6")  # xor esi, esi
+    cave.extend(b"\xE9" + struct.pack("<i", str_ret_va - (base_va + len(cave) + 5)))
+
+    # cave_get_bool_ptr: extends 0x4dcee0 switch
+    cave_bool_va = base_va + len(cave)
+    for id_val, target_va in ((0x43, va_skipintro), (0x44, va_alwaysshow), (0x45, va_alttext)):
+        cave.extend(bytes([0x83, 0xF9, id_val, 0x75, 0x06]))  # cmp ecx, id_val; jne +6
+        cave.extend(b"\xB8" + struct.pack("<I", target_va) + b"\xC3")  # mov eax, target_va; ret
+
+    cave.extend(b"\x49\x83\xF9\x41")  # dec ecx; cmp ecx, 0x41
+    cave.extend(b"\x0F\x87" + struct.pack("<i", bool_default_va - (base_va + len(cave) + 6)))
+    cave.extend(b"\xE9" + struct.pack("<i", bool_resume_va - (base_va + len(cave) + 5)))
+
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
+
+    btn_off = _checked_offset(pe, btn_va)
+    str_off = _checked_offset(pe, str_hook_va)
+    bool_off = _checked_offset(pe, bool_hook_va)
+    data[btn_off:btn_off + 5] = b"\x68" + struct.pack("<I", btn_label_va)
+    data[str_off:str_off + 7] = b"\xE9" + struct.pack("<i", cave_str_va - (str_hook_va + 5)) + b"\x90\x90"
+    data[bool_off:bool_off + 10] = b"\xE9" + struct.pack("<i", cave_bool_va - (bool_hook_va + 5)) + b"\x90" * 5
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(cave)
+
+
 # ============================================================
 # Fix: turning off EMCON restores IFF if it was active before EMCON (Issue #39).
 #
@@ -5405,6 +5497,7 @@ def main():
     cave_cursor = fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)

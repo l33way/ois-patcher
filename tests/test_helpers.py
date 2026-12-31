@@ -395,9 +395,14 @@ class LauncherTests(unittest.TestCase):
         )
         out = apply_data_fixes._apply_line_fixes(src, apply_data_fixes.FIXES["ui_mainmenu.txt"])
         self.assertIsNotNone(out)
+        assert out is not None
         self.assertNotIn("SEND_ANALYTICS", out)
         self.assertIn("checkbox=24,127,96,12,KEY_SOUNDS", out)
         self.assertIn("checkbox=24,169,96,12,TOOLTIPS", out)
+        self.assertIn("checkbox=188,127,112,12,SKIP_INTRO", out)
+        self.assertIn("checkbox=188,141,112,12,ALWAYS_SHOW_MENU", out)
+        self.assertIn("checkbox=188,169,112,12,ALTERNATE_TEXT", out)
+        self.assertIn("textbox=64,183,96,MULTI_NAME,12,SUBMENU_OPTIONS", out)
 
 
 class ToolScriptTests(unittest.TestCase):

@@ -143,6 +143,11 @@ DERIVED = {
     0x60c78c: 0x60b5e4,
     # fix_version_notes (Main Menu News)
     0x617bd8: 0x616a68, 0x618050: 0x616ee0, 0x5299e3: 0x528b33, 0x620d94: 0x61f93c,
+    # fix_options_menu_extras (Options [NEW!] + Skip Intro / Always Show Menu / Alt Text)
+    0x529b57: 0x528ca7, 0x620d78: 0x61f920,
+    0x4dce85: 0x4dce55, 0x4dce50: 0x4dce20, 0x4dce8c: 0x4dce5c,
+    0x4dcee0: 0x4dceb0, 0x4dceea: 0x4dceba, 0x4dd19b: 0x4dd16b,
+    0x65d509: 0x65c3d1, 0x65d505: 0x65c3ce, 0x65d508: 0x65c3d0,
     # fix_emcon_restore_iff (Issue #39)
     0x4e0026: 0x4dfff6, 0x4e015e: 0x4e012e,
     # fix_pwr_connect_open_module_guard (Issue #67)
@@ -166,7 +171,8 @@ PORTED = [
     "fix_jump_range_rating", "fix_solar_range_rating", "fix_sensor_ratings", "fix_resolution_list_duplicates",
     "fix_mail_select_out_of_range", "fix_config_blank_line_log", "fix_eng_move_empty_slot",
     "fix_free_station_undock_permission", "fix_depot_hail", "fix_spinup_label",
-    "fix_brand_new_config_label", "fix_version_notes", "fix_emcon_restore_iff", "fix_pwr_connect_open_module_guard",
+    "fix_brand_new_config_label", "fix_version_notes", "fix_options_menu_extras",
+    "fix_emcon_restore_iff", "fix_pwr_connect_open_module_guard",
     "fix_recheck_tabs_rebuild_topbar",
 ]
 
