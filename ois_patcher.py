@@ -232,7 +232,7 @@ SERVER_FIXES_SKIPPED: list[str] = []
 # already patched" refusal means "you already ran this exact version" or
 # "an older version patched this -- restore the backup and re-run to
 # upgrade", instead of one generic message either way.
-PATCHER_VERSION = "0.4.3_dev1"
+PATCHER_VERSION = "0.4.3"
 VERSION_MARKER_PREFIX = b"OISPATCH:"
 VERSION_MARKER_SIZE = 64  # reserved bytes at the start of .ptch's raw data
 BACKUP_SUFFIX = ".original-backup"

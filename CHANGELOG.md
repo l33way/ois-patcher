@@ -12,11 +12,34 @@ All notable changes to the **Objects in Space — Unofficial Bugfix Patch** are 
 
 ## Version History
 
-### [0.4.3_dev1] - 2026-12-30
+### [0.4.3] - 2026-12-31
+
+#### 0.4.3 — Gameplay & Ship Systems
+
+- **Restore IFF when deactivating EMCON** (`exe, client; Steam + GOG`) ([Issue #39](https://github.com/l33way/ois-patcher/issues/39)): `ShipInterface::doActiveEMCONMode` now saves whether IFF was active before clearing it, and `doDeactivateEMCONMode` restores IFF if it was on before EMCON.
+- **Keep disconnected or open modules off when docking** (`exe, client + server; Steam + GOG`) ([Issue #62](https://github.com/l33way/ois-patcher/issues/62)): `Ship::setDocked` now only runs its EMCON-restore loop when the ship was actually in EMCON, and skips any module that is open or unbolted in Engineering.
+- **Stop power-supplying modules from rolling as "Low Power Use"** (`mod`) ([Issue #71](https://github.com/l33way/ois-patcher/issues/71)): Removed `configuration=lowpoweruse` from all batteries (`modules_batteries.txt`), solar wings (`modules_solar.txt`), and reactors (`modules_generators.txt`).
+- **Standardize `boost` microcomputer and module component configurations** (`mod`) ([Issue #72](https://github.com/l33way/ois-patcher/issues/72), [Issue #77](https://github.com/l33way/ois-patcher/issues/77)):
+  - Updated all `boost` configurations in `modules_navcom.txt` (including `nvt1`'s `61, 62`) to use `AK-XTA-40` (`63`) in populated `microcomp` slots.
+  - Populated `kijd10` (`Kruger KIJD-10`) `boost` (`91, 13x4, 52x4, -1`) and `defence` (`92, 14x4, 53x4, 73`) configurations in `modules_jumpdrive.txt`.
+  - Fixed `pdl101` (`PDL 101`) in `modules_pds.txt` to have 10 configuration entries matching `compinterfaces.txt` (removing 2 extra trailing entries).
+  - Fixed component-type mismatches in `scm2` (`modules_cms.txt`), `mkiv` (`modules_generators.txt`), and `mkxladr2` (`modules_ladar.txt`).
+- **Add missing module purchase welcome emails** (`mod`) ([Issue #75](https://github.com/l33way/ois-patcher/issues/75)): Added per-type `email=` welcome messages (naming the manufacturer and model) to all 70 purchasable modules that shipped without one.
+
+#### 0.4.3 — UI & Controls
+
+- **Rename the `"Brand New"` module config to `"Basic"`** (`exe, client; Steam + GOG`) ([Issue #73](https://github.com/l33way/ois-patcher/issues/73)): Replaced the module config display string `` `%Brand New `` with `` `%Basic `` (leaving armaments `Second Hand` / `Brand New` untouched).
+- **Select the first News article on initial open** (`exe, client; Steam + GOG`) ([Issue #47](https://github.com/l33way/ois-patcher/issues/47)): `EmailManager::showNews` now clamps out-of-range (`< 0` or `>= article_count`) selection indices to `0` so the `*` marker appears immediately and `Enter` opens the article.
+- **Rebuild monitor tabs when visibility changes** (`exe, client; Steam + GOG`) ([Issue #48](https://github.com/l33way/ois-patcher/issues/48)): `RoomObject::recheckTabs` now calls `resetTopBars(false)` whenever any tab's visibility changes even if the active tab remains valid, fixing missing Helm/Weapons/Cargo tabs on boarding.
+- **Grey out Power/Connect while a module is open in Engineering** (`exe, client; Steam + GOG`) ([Issue #67](https://github.com/l33way/ois-patcher/issues/67)): `ShipData::checkPwrCurrentModuleOff` (`PWR_CURRENT_MODULE_OFF`) now checks that the front panel is closed and all 4 bolts are fastened, disabling the **Connect** button while open.
+- **Keep Two Sisters readable on the cluster nav screen** (`mod`) ([Issue #49](https://github.com/l33way/ois-patcher/issues/49)): Moved `Two Sisters` in `galaxy.txt` from `locationy=+100` to `+130` so its label clears the `Cur. Sect:` box.
+- **Match Engineering `SYS>` terminal size to Component Storage** (`mod`) ([Issue #52](https://github.com/l33way/ois-patcher/issues/52)): Updated `screen=terminal` on the Engineering monitor in `enceladus_engineering.txt`, `ceres3_engineering.txt`, and `proxima_engineering.txt` from `256x192` to `320x240` so tab icons stay the same size.
+
+#### 0.4.3 — Patcher, Tests & Tooling
 
 - **Clarify code comments** (`patcher`): Minor changes to code comments.
 - **Warn before stopping a patch with Ctrl+C** (`patcher`): Cancellation now warns that changes may not have been applied correctly and recommends rerunning the patcher.
-- **Test the latest depot fixes** (`tests`): Improved unit tests for the new fixes in 0.4.2, including the depot hail crash, depot permission, and depot placement.
+- **Expand unit tests** (`tests`) ([Issue #76](https://github.com/l33way/ois-patcher/issues/76), [Issue #77](https://github.com/l33way/ois-patcher/issues/77)): Added tests for the depot fixes, module config rules (`lowpoweruse` exclusion, slot counts, component types, `boost` `AK-XTA-40`, `kijd10`), missing module emails, engineering tab sizes, and `fix_brand_new_config_label`.
 - **Clean up static type-check errors** (`developer tooling`): Fixed errors across tests and tools, including optional PE metadata guards and optional-tool imports.
 
 ### [0.4.2] - 2026-11-18
