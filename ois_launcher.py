@@ -372,11 +372,19 @@ def render_markdown_to_text(widget, md_text: str, link_counter: list[int] | None
 def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
     """Launch the tkinter GUI."""
     import tkinter as tk
+    import tkinter.font as tkfont
     from tkinter import filedialog, messagebox, ttk
 
-    BG = "#14181f"
-    CARD = "#1c2330"
-    BORDER = "#2b3547"
+    BG = "#11161d"
+    CARD = "#19212e"
+    CARD_BORDER = "#283548"
+    BORDER = "#2b384d"
+    BTN_BG = "#253247"
+    BTN_HOVER = "#32435e"
+    BTN_PRESS = "#1d2838"
+    PRIMARY_BG = "#0284c7"
+    PRIMARY_HOVER = "#0ea5e9"
+    PRIMARY_PRESS = "#0369a1"
     FG = "#e2e8f0"
     MUTED = "#94a3b8"
     ACCENT = "#38bdf8"
@@ -384,14 +392,138 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
     WARN = "#fbbf24"
     ERR = "#f87171"
 
+    class RoundedButton(tk.Canvas):
+        """Canvas-drawn rounded pill button with hover, press, and disabled states."""
+
+        def __init__(
+            self,
+            parent: tk.Misc,
+            text: str,
+            command,
+            *,
+            primary: bool = False,
+            bg_parent: str = BG,
+            padx: int = 14,
+            height: int = 32,
+            radius: int = 8,
+            width: int | None = None,
+        ) -> None:
+            font = tkfont.nametofont("TkDefaultFont")
+            bold_font = tkfont.Font(
+                family=font.cget("family"),
+                size=font.cget("size"),
+                weight="bold" if primary else "normal",
+            )
+            text_w = bold_font.measure(text)
+            btn_w = width if width is not None else max(text_w + padx * 2, 76)
+            super().__init__(
+                parent,
+                width=btn_w,
+                height=height,
+                bg=bg_parent,
+                highlightthickness=0,
+                bd=0,
+                cursor="hand2",
+            )
+            self._text = text
+            self._command = command
+            self._primary = primary
+            self._font = bold_font
+            self._radius = radius
+            self._state = "normal"
+            self._hovered = False
+            self._pressed = False
+
+            self.bind("<Configure>", lambda _e: self._redraw())
+            self.bind("<Enter>", self._on_enter)
+            self.bind("<Leave>", self._on_leave)
+            self.bind("<ButtonPress-1>", self._on_press)
+            self.bind("<ButtonRelease-1>", self._on_release)
+            self._redraw()
+
+        def configure(self, cnf=None, **kw):  # type: ignore[override]
+            if "state" in kw:
+                self._state = str(kw.pop("state"))
+                super().configure(cursor="" if self._state == "disabled" else "hand2")
+                self._redraw()
+            if cnf or kw:
+                return super().configure(cnf, **kw)
+            return None
+
+        config = configure
+
+        def _palette(self) -> tuple[str, str, str]:
+            if self._state == "disabled":
+                return ("#1e2736", "#263244", "#64748b")
+            if self._primary:
+                if self._pressed:
+                    return (PRIMARY_PRESS, "#38bdf8", "#ffffff")
+                if self._hovered:
+                    return (PRIMARY_HOVER, "#7dd3fc", "#ffffff")
+                return (PRIMARY_BG, "#38bdf8", "#ffffff")
+            if self._pressed:
+                return (BTN_PRESS, "#475569", FG)
+            if self._hovered:
+                return (BTN_HOVER, "#4b6182", "#f8fafc")
+            return (BTN_BG, "#35455e", FG)
+
+        def _draw_rounded_rect(self, x1: int, y1: int, x2: int, y2: int, r: int, fill: str, outline: str) -> None:
+            r = min(r, (x2 - x1) // 2, (y2 - y1) // 2)
+            pts = [
+                x1 + r, y1,
+                x2 - r, y1,
+                x2, y1,
+                x2, y1 + r,
+                x2, y2 - r,
+                x2, y2,
+                x2 - r, y2,
+                x1 + r, y2,
+                x1, y2,
+                x1, y2 - r,
+                x1, y1 + r,
+                x1, y1,
+            ]
+            self.create_polygon(pts, smooth=True, splinesteps=16, fill=fill, outline=outline, width=1)
+
+        def _redraw(self) -> None:
+            self.delete("all")
+            w = max(int(self.winfo_width()), int(self["width"]))
+            h = max(int(self.winfo_height()), int(self["height"]))
+            fill, outline, fg = self._palette()
+            self._draw_rounded_rect(1, 1, w - 2, h - 2, self._radius, fill=fill, outline=outline)
+            self.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
+
+        def _on_enter(self, _e) -> None:
+            if self._state != "disabled":
+                self._hovered = True
+                self._redraw()
+
+        def _on_leave(self, _e) -> None:
+            self._hovered = False
+            self._pressed = False
+            self._redraw()
+
+        def _on_press(self, _e) -> None:
+            if self._state != "disabled":
+                self._pressed = True
+                self._redraw()
+
+        def _on_release(self, event) -> None:
+            was_pressed = self._pressed
+            self._pressed = False
+            self._redraw()
+            if was_pressed and self._state != "disabled":
+                if 0 <= event.x <= self.winfo_width() and 0 <= event.y <= self.winfo_height():
+                    self._command()
+
     class LauncherApp:
         def __init__(self, root: tk.Tk, from_game: bool = False, steam_cmd: list[str] | None = None) -> None:
             self.root = root
             self.from_game = from_game
             self.steam_cmd = list(steam_cmd) if steam_cmd else None
             self.root.title(f"Objects in Space — ois-patcher v{ois_patcher.PATCHER_VERSION}")
-            self.root.geometry("820x620")
-            self.root.minsize(720, 520)
+            self.root.geometry("880x650")
+            self.root.minsize(780, 560)
             self.root.configure(bg=BG)
 
             repo_url = ois_patcher._detect_repo_url(HERE)
@@ -424,13 +556,37 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             style.configure("Card.TLabel", background=CARD, foreground=FG, font=("TkDefaultFont", 10))
             style.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=("TkDefaultFont", 9))
             style.configure("Title.TLabel", background=BG, foreground=FG, font=("TkDefaultFont", 15, "bold"))
-            style.configure("TNotebook", background=BG, borderwidth=0)
-            style.configure("TNotebook.Tab", background=CARD, foreground=MUTED, padding=(12, 6))
-            style.map("TNotebook.Tab", background=[("selected", BORDER)], foreground=[("selected", FG)])
-            style.configure("TButton", background=BORDER, foreground=FG, padding=(10, 6), borderwidth=0)
-            style.map("TButton", background=[("active", "#3b4963")])
-            style.configure("Primary.TButton", background="#0284c7", foreground="#ffffff", padding=(12, 6), borderwidth=0)
-            style.map("Primary.TButton", background=[("active", "#0369a1")])
+            style.configure(
+                "TNotebook",
+                background=BG,
+                borderwidth=1,
+                bordercolor=CARD_BORDER,
+                lightcolor=CARD_BORDER,
+                darkcolor=CARD_BORDER,
+            )
+            style.configure(
+                "TNotebook.Tab",
+                background=CARD,
+                foreground=MUTED,
+                padding=(14, 7),
+                bordercolor=CARD_BORDER,
+                lightcolor=CARD_BORDER,
+                focuscolor=CARD,
+            )
+            style.map(
+                "TNotebook.Tab",
+                background=[("selected", BTN_BG), ("active", "#222c3d")],
+                foreground=[("selected", "#f8fafc"), ("active", FG)],
+            )
+            style.configure(
+                "Vertical.TScrollbar",
+                background=BTN_BG,
+                troughcolor="#0d1117",
+                bordercolor="#0d1117",
+                arrowcolor=MUTED,
+                gripcount=0,
+            )
+            style.map("Vertical.TScrollbar", background=[("active", BTN_HOVER)])
 
         def _build_ui(self) -> None:
             outer = ttk.Frame(self.root, padding=14)
@@ -453,36 +609,36 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.latest_label.pack(anchor="e")
 
             # Game directory bar
-            dir_card = ttk.Frame(outer, style="Card.TFrame", padding=10)
+            dir_card = tk.Frame(outer, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=10, pady=8)
             dir_card.pack(fill="x", pady=(0, 10))
             ttk.Label(dir_card, text="Game Directory:", style="Card.TLabel").pack(side="left", padx=(0, 8))
             entry = tk.Entry(
                 dir_card,
                 textvariable=self.game_dir_var,
-                bg=BG,
+                bg="#0d1117",
                 fg=FG,
                 insertbackground=FG,
                 relief="flat",
                 highlightthickness=1,
                 highlightbackground=BORDER,
             )
-            entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=4)
-            ttk.Button(dir_card, text="Browse...", command=self._browse_dir).pack(side="left", padx=(0, 6))
-            ttk.Button(dir_card, text="Refresh", command=self.refresh_status).pack(side="left")
+            entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=5)
+            RoundedButton(dir_card, text="Browse...", command=self._browse_dir, bg_parent=CARD, height=30).pack(side="left", padx=(0, 6))
+            RoundedButton(dir_card, text="Refresh", command=self.refresh_status, bg_parent=CARD, height=30).pack(side="left")
 
             # Action bar
             actions = ttk.Frame(outer)
             actions.pack(fill="x", pady=(0, 10))
-            self.launch_btn = ttk.Button(actions, text="Launch Game", style="Primary.TButton", command=self._launch_game)
+            self.launch_btn = RoundedButton(actions, text="Launch Game", command=self._launch_game, primary=True, bg_parent=BG)
             if not self.from_game:
                 self.launch_btn.pack(side="left", padx=(0, 8))
-            self.patch_btn = ttk.Button(actions, text="Apply / Update Patch", command=self._apply_patch)
+            self.patch_btn = RoundedButton(actions, text="Apply / Update Patch", command=self._apply_patch, bg_parent=BG)
             self.patch_btn.pack(side="left", padx=(0, 8))
-            self.restore_btn = ttk.Button(actions, text="Restore Vanilla", command=self._restore_vanilla)
+            self.restore_btn = RoundedButton(actions, text="Restore Vanilla", command=self._restore_vanilla, bg_parent=BG)
             self.restore_btn.pack(side="left", padx=(0, 8))
-            self.update_btn = ttk.Button(actions, text="Check for Updates", command=self.check_updates_async)
+            self.update_btn = RoundedButton(actions, text="Check for Updates", command=self.check_updates_async, bg_parent=BG)
             self.update_btn.pack(side="right")
-            self.release_btn = ttk.Button(actions, text="Open Release Page", command=self._open_release_page)
+            self.release_btn = RoundedButton(actions, text="Open Release Page", command=self._open_release_page, bg_parent=BG)
             self.release_btn.pack(side="right", padx=(0, 8))
 
             # Notebook tabs
@@ -501,7 +657,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self._build_settings_tab(settings_tab)
 
             # Status grid
-            status_card = ttk.Frame(overview_tab, style="Card.TFrame", padding=12)
+            status_card = tk.Frame(overview_tab, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=12, pady=10)
             status_card.pack(fill="x", pady=(0, 10))
             rows = [
                 ("Client (ois.exe):", self.client_var),
@@ -513,27 +669,35 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 ttk.Label(status_card, text=label, style="Muted.TLabel").grid(row=idx, column=0, sticky="w", padx=(0, 16), pady=2)
                 ttk.Label(status_card, textvariable=var, style="Card.TLabel").grid(row=idx, column=1, sticky="w", pady=2)
 
-            shortcut_bar = ttk.Frame(status_card, style="Card.TFrame")
+            shortcut_bar = tk.Frame(status_card, bg=CARD)
             shortcut_bar.grid(row=0, column=2, rowspan=4, sticky="e", padx=(16, 0))
             status_card.columnconfigure(1, weight=1)
-            ttk.Button(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option).pack(fill="x", pady=(0, 6))
-            ttk.Button(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut).pack(fill="x")
+            RoundedButton(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option, bg_parent=CARD, width=210, height=30).pack(fill="x", pady=(0, 6))
+            RoundedButton(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut, bg_parent=CARD, width=210, height=30).pack(fill="x")
 
             # Live log
+            log_frame = tk.Frame(overview_tab, bg="#0d1117", highlightbackground=CARD_BORDER, highlightthickness=1)
+            log_frame.pack(fill="both", expand=True)
+            log_scroll = ttk.Scrollbar(log_frame, orient="vertical")
+            log_scroll.pack(side="right", fill="y")
             self.log_text = tk.Text(
-                overview_tab,
+                log_frame,
                 bg="#0d1117",
                 fg=FG,
                 insertbackground=FG,
                 relief="flat",
                 font=("TkFixedFont", 9),
                 wrap="word",
+                padx=10,
+                pady=8,
+                yscrollcommand=log_scroll.set,
                 state="disabled",
             )
-            self.log_text.pack(fill="both", expand=True)
+            log_scroll.configure(command=self.log_text.yview)
+            self.log_text.pack(side="left", fill="both", expand=True)
 
             # Release notes view (VS Code-style Markdown preview)
-            notes_frame = ttk.Frame(notes_tab)
+            notes_frame = tk.Frame(notes_tab, bg="#181a1f", highlightbackground=CARD_BORDER, highlightthickness=1)
             notes_frame.pack(fill="both", expand=True)
             notes_scroll = ttk.Scrollbar(notes_frame, orient="vertical")
             notes_scroll.pack(side="right", fill="y")
@@ -702,10 +866,10 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
 
             bar = ttk.Frame(parent)
             bar.pack(fill="x", pady=(10, 0))
-            ttk.Button(bar, text="Reload", command=self._load_game_settings).pack(side="left", padx=(0, 8))
-            ttk.Button(bar, text="Save Settings", style="Primary.TButton", command=self._save_game_settings).pack(side="left", padx=(0, 8))
+            RoundedButton(bar, text="Reload", command=self._load_game_settings, bg_parent=BG, height=30).pack(side="left", padx=(0, 8))
+            RoundedButton(bar, text="Save Settings", command=self._save_game_settings, primary=True, bg_parent=BG, height=30).pack(side="left", padx=(0, 8))
             if not self.from_game:
-                ttk.Button(bar, text="Save & Launch Game", command=self._save_and_launch).pack(side="left", padx=(0, 8))
+                RoundedButton(bar, text="Save & Launch Game", command=self._save_and_launch, bg_parent=BG, height=30).pack(side="left", padx=(0, 8))
             ttk.Label(bar, textvariable=self.cfg_status_var, foreground=MUTED).pack(side="right")
 
         def _load_game_settings(self) -> None:
