@@ -56,7 +56,8 @@ HERE = Path(__file__).resolve().parent
 # obsolete.txt lists, and the repository has none, so on its own it leaves these behind.  Here they
 # are removed only when the file still matches what the package itself installed earlier.
 OBSOLETE = ("libcrypto-3.dll", "libgcc_s_dw2-1.dll", "libiconv-2.dll", "libintl-8.dll", "libnghttp2-14.dll",
-            "libpsl-5.dll", "libssl-3.dll", "libunistring-5.dll", "libwinpthread-1.dll", "libzstd.dll")
+            "libpsl-5.dll", "libssl-3.dll", "libunistring-5.dll", "libwinpthread-1.dll", "libzstd.dll",
+            "libcrypto-1_1.dll", "libssl-1_1.dll")
 
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 
