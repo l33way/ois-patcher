@@ -214,6 +214,25 @@ VERSION_MARKER_SIZE = 64  # reserved bytes at the start of .ptch's raw data
 BACKUP_SUFFIX = ".original-backup"
 
 
+def compute_build_hash(base_dir: Path | None = None) -> str:
+    """Return a short SHA-256 fingerprint of the patcher's core source files."""
+    import hashlib
+
+    root = base_dir or Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    for name in ("ois_patcher.py", "apply_data_fixes.py", "text_fixes.py", "gog_port.py"):
+        p = root / name
+        if not p.is_file():
+            continue
+        raw = p.read_bytes().replace(b"\r\n", b"\n")
+        h.update(name.encode("utf-8") + b"\x00")
+        h.update(raw + b"\x00")
+    return h.hexdigest()[:8]
+
+
+PATCHER_BUILD_ID = f"{PATCHER_VERSION}+{compute_build_hash()}"
+
+
 def load_pe(data):
     return pefile.PE(data=bytes(data), fast_load=True)
 
@@ -379,14 +398,14 @@ def add_ptch_section(data) -> tuple[int, int, int]:
     if existing_ptch is not None:
         found_version = read_version_marker(data, pe, existing_ptch)
         pe.close()
-        if found_version == PATCHER_VERSION:
+        if found_version == PATCHER_BUILD_ID:
             raise RuntimeError(
-                f"This exe was already patched by this exact version (v{PATCHER_VERSION}) -- nothing to do."
+                f"This exe was already patched by this exact build (v{PATCHER_BUILD_ID}) -- nothing to do."
             )
         elif found_version is not None:
             raise RuntimeError(
-                f"This exe was patched by an older/different version of this tool (v{found_version}); "
-                f"you're running v{PATCHER_VERSION}. Restore from <name>.original-backup and re-run "
+                f"This exe was patched by an older/different build of this tool (v{found_version}); "
+                f"you're running v{PATCHER_BUILD_ID}. Restore from <name>.original-backup and re-run "
                 f"this script to upgrade to the current fixes."
             )
         else:
@@ -469,12 +488,12 @@ def add_ptch_section(data) -> tuple[int, int, int]:
     struct.pack_into("<I", data, size_of_raw_off, CAVE_FILE_SIZE)
     struct.pack_into("<I", data, pointer_to_raw_off, new_raw_data_offset)
 
-    version_marker = VERSION_MARKER_PREFIX + PATCHER_VERSION.encode("ascii") + b"\x00"
-    assert len(version_marker) <= VERSION_MARKER_SIZE, "PATCHER_VERSION too long for the reserved marker space"
+    version_marker = VERSION_MARKER_PREFIX + PATCHER_BUILD_ID.encode("ascii") + b"\x00"
+    assert len(version_marker) <= VERSION_MARKER_SIZE, "PATCHER_BUILD_ID too long for the reserved marker space"
     data[new_raw_data_offset:new_raw_data_offset + len(version_marker)] = version_marker
 
     print(f"Added .ptch section: VA {hex(new_va + IMAGE_BASE)}, {CAVE_FILE_SIZE} bytes file-backed at offset {hex(new_raw_data_offset)}")
-    print(f"Embedded version marker: v{PATCHER_VERSION}")
+    print(f"Embedded version marker: v{PATCHER_BUILD_ID}")
     return new_va + IMAGE_BASE, new_raw_data_offset, CAVE_FILE_SIZE
 
 
@@ -4605,7 +4624,7 @@ def parse_version(text: str | None) -> tuple[int, int, int, int, int, int] | Non
     """
     if not text:
         return None
-    cleaned = text.strip().lstrip("vV")
+    cleaned = text.strip().lstrip("vV").split("+", 1)[0]
     match = re.fullmatch(
         r"(\d+)\.(\d+)\.(\d+)(?:(?:_dev(\d+))|(?:[-_ ]?[Pp][Rr][-_ ]?(\d+)(?:\.(\d+))?))?",
         cleaned,
@@ -4884,7 +4903,7 @@ def dll_uninstall(game_dir, keep_backups=False):
 def print_status(game_dir):
     game_dir = Path(game_dir)
     print(f"Install: {game_dir}")
-    print(f"This patcher: v{PATCHER_VERSION}")
+    print(f"This patcher: v{PATCHER_BUILD_ID}")
     for name in PATCHABLE_EXES:
         status = inspect_exe(game_dir / name)
         backup = backup_path_for(game_dir / name)
@@ -4895,8 +4914,8 @@ def print_status(game_dir):
         else:
             backup_note = "  [backup: none]"
         print(f"  {name:<16} {status.describe()}{backup_note}")
-        if status.state == STATE_PATCHED and status.version != PATCHER_VERSION:
-            print(f"  {'':<16} -> run this script with no arguments to update it to v{PATCHER_VERSION}")
+        if status.state == STATE_PATCHED and status.version != PATCHER_BUILD_ID:
+            print(f"  {'':<16} -> run this script with no arguments to update it to v{PATCHER_BUILD_ID}")
     if gog_port is not None:
         try:
             _pe = pefile.PE(str(game_dir / GAME_EXE_NAME), fast_load=True)
@@ -5036,7 +5055,7 @@ def prepare_for_patch(client_exe, force=False, assume_yes=False):
         return None
 
     def is_current(status):
-        return status.state == STATE_PATCHED and status.version == PATCHER_VERSION
+        return status.state == STATE_PATCHED and status.version == PATCHER_BUILD_ID
 
     any_backup = any(backup_path_for(st.path).is_file()
                      for st in (client, server) if st.state != STATE_MISSING)
@@ -5050,7 +5069,7 @@ def prepare_for_patch(client_exe, force=False, assume_yes=False):
     # fall through to "already current", quietly leaving co-op unpatched.
     server_ok = server.state == STATE_MISSING or is_current(server)
     if is_current(client) and server_ok and not force:
-        print(f"\n{client_exe.name} is already patched by this exact version (v{PATCHER_VERSION}).")
+        print(f"\n{client_exe.name} is already patched by this exact build (v{PATCHER_BUILD_ID}).")
         print("Leaving it alone and refreshing the data-only mod instead "
               "(pass --force to re-patch from the backup anyway).")
         return "mod-only"
@@ -5104,7 +5123,7 @@ def prepare_for_patch(client_exe, force=False, assume_yes=False):
     if force and not client.is_patched:
         print(f"\n--force: re-patching (nothing to restore -- {client_exe.name} isn't currently patched).")
     else:
-        print(f"\nThis install was patched by {label}; this script is v{PATCHER_VERSION}.")
+        print(f"\nThis install was patched by {label}; this script is v{PATCHER_BUILD_ID}.")
         print("Updating means restoring the original exe(s) from their backups and applying")
         print("the current fixes to them. Save games and settings are not involved.")
 

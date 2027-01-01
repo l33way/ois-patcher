@@ -992,7 +992,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 self.client_var.set("ois.exe not found in selected folder")
             elif info["client_state"] == ois_patcher.STATE_PATCHED:
                 ver = info["client_version"] or "legacy"
-                suffix = " (up to date)" if ver == ois_patcher.PATCHER_VERSION else f" (patcher is v{ois_patcher.PATCHER_VERSION})"
+                suffix = " (up to date)" if ver == ois_patcher.PATCHER_BUILD_ID else f" (patcher build is v{ois_patcher.PATCHER_BUILD_ID})"
                 self.client_var.set(f"Patched v{ver}{suffix}")
             elif info["client_state"] == "unpatched":
                 self.client_var.set("Vanilla (unpatched)")

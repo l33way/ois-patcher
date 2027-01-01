@@ -479,6 +479,10 @@ class LauncherTests(unittest.TestCase):
         self.assertLess(v_pr10, v_rel)
         self.assertEqual(ois_launcher.compare_versions("0.4.2", "0.4.3-PR_0.1"), -1)
         self.assertEqual(ois_launcher.compare_versions("0.4.3-PR_0.1", "0.4.3-PR_0.2"), -1)
+        self.assertEqual(ois_launcher.compare_versions("0.4.3-PR_0.1+deadbeef", "0.4.3-PR_0.1"), 0)
+        self.assertEqual(ois_launcher.compare_versions("0.4.3-PR_0.1+deadbeef", "0.4.3-PR_1.0"), -1)
+        self.assertEqual(len(ois_patcher.compute_build_hash()), 8)
+        self.assertTrue(ois_patcher.PATCHER_BUILD_ID.startswith(f"{ois_patcher.PATCHER_VERSION}+"))
 
     def test_resolution_exceeds_screen(self):
         import ois_launcher
