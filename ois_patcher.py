@@ -4860,12 +4860,25 @@ def dll_begin(game_dir, mode=None):
     try:
         du.add_search_dir(game_dir)
         pkg = du.find_local_package()
+        is_cache = (
+            pkg is not None
+            and pkg.root.resolve() == (du.HERE / du.CACHE_DIRNAME).resolve()
+            and not (pkg.root / ".git").exists()
+        )
+        checked_remote = False
         if pkg is not None:
             missing, bad = du.check_package(pkg)
             if not missing and not bad and _dll_current(du, game_dir, pkg):
-                print(f"\nGame DLLs: already match OIS-Update {pkg.version}; nothing to do.")
-                return
-            if missing or bad:
+                if is_cache:
+                    checked_remote = True
+                    refreshed = du.obtain_package(log=print, allow_download=True)
+                    if refreshed is not None and not any(du.check_package(refreshed)):
+                        pkg = refreshed
+                if _dll_current(du, game_dir, pkg):
+                    print(f"\nGame DLLs: already match OIS-Update {pkg.version}; nothing to do.")
+                    return
+                print(f"\nGame DLLs: OIS-Update {pkg.version} found at {pkg.root}.")
+            elif missing or bad:
                 print(f"\nGame DLLs: the OIS-Update folder at {pkg.root} is incomplete or altered "
                       f"({len(missing)} missing, {len(bad)} with the wrong SHA256).")
                 pkg = None
@@ -4894,8 +4907,8 @@ def dll_begin(game_dir, mode=None):
             go = False
         if not go:
             return
-        if pkg is None:
-            print("  Getting the package...")
+        if pkg is None or (is_cache and not checked_remote):
+            print("  Getting the package..." if pkg is None else "  Checking for OIS-Update updates...")
             pkg = du.obtain_package()
             if pkg is None:
                 print("  [SKIP] No usable package, so the DLLs will not be touched. (The other fixes go ahead.)")
