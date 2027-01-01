@@ -680,21 +680,6 @@ FIXES = {
          "#Sturdiness\n"
          "configuration=defence,60,73,23,53,53,23,53,53,23,23\n"),
     ],
-
-    # Issue #52: Engineering monitor's component storage tab is 320x240 while its SYS> terminal
-    # tab is 256x192, causing the TopBar tab icons to change size when switching tabs.
-    "enceladus_engineering.txt": [
-        (1, "\tscreen=terminal\n\tscreenwidth=256\n\tscreenheight=192\n",
-            "\tscreen=terminal\n\tscreenwidth=320\n\tscreenheight=240\n"),
-    ],
-    "ceres3_engineering.txt": [
-        (1, "    screen=terminal\n    screenwidth=256\n    screenheight=192\n",
-            "    screen=terminal\n    screenwidth=320\n    screenheight=240\n"),
-    ],
-    "proxima_engineering.txt": [
-        (1, "    screen=terminal\n    screenwidth=256\n    screenheight=192\n",
-            "    screen=terminal\n    screenwidth=320\n    screenheight=240\n"),
-    ],
 }
 
 

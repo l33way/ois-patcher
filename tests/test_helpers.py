@@ -137,16 +137,6 @@ class DataFixTests(unittest.TestCase):
         entries = apply_data_fixes.FIXES["galaxy.txt"]
         self.assertEqual(entries, [(1, "    locationx=+320\n    locationy=+100\n", "    locationx=+320\n    locationy=+130\n")])
 
-    def test_engineering_terminal_matches_component_storage_size(self):
-        for fn in ("enceladus_engineering.txt", "ceres3_engineering.txt", "proxima_engineering.txt"):
-            entries = apply_data_fixes.FIXES[fn]
-            self.assertEqual(len(entries), 1)
-            _count, old_line, new_line = entries[0]
-            self.assertIn("screenwidth=256", old_line)
-            self.assertIn("screenheight=192", old_line)
-            self.assertIn("screenwidth=320", new_line)
-            self.assertIn("screenheight=240", new_line)
-
     def test_add_missing_module_emails_populates_purchasable_modules(self):
         assets_dir = ROOT.parent / "assets"
         if not assets_dir.is_dir():
