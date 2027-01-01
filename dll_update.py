@@ -271,6 +271,25 @@ def obtain_package(log=print, allow_download=True):
     if pkg is not None:
         missing, bad = check_package(pkg)
         if not missing and not bad:
+            is_cache = (
+                pkg.root.resolve() == (HERE / CACHE_DIRNAME).resolve()
+                and not (pkg.root / ".git").exists()
+            )
+            if allow_download and is_cache:
+                try:
+                    remote_raw = _download_bytes(f"{RAW_BASE}/manifest.txt")
+                    remote_text = remote_raw.decode("utf-8", errors="replace")
+                    remote_entries = parse_manifest(remote_text)
+                    remote_game = [(n, s) for sc, s, n in remote_entries if sc == "game"]
+                    remote_ver = _manifest_version(remote_text)
+                    if remote_game and (remote_ver != pkg.version or remote_game != pkg.game):
+                        log(f"      Newer OIS-Update available on GitHub ({pkg.version} -> {remote_ver}); updating cache...")
+                        got = sync_from_github(pkg.root, log)
+                        if got is not None and not any(check_package(got)):
+                            return got
+                        log(f"      [WARN] Could not refresh OIS-Update cache; using local {pkg.version}.")
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    log(f"      [NOTE] Could not check GitHub for OIS-Update ({e}); using local {pkg.version}.")
             log(f"      Using local package {pkg.version} at {pkg.root}")
             return pkg
         log(f"      Local package at {pkg.root} is incomplete ({len(missing)} missing, {len(bad)} wrong hash).")
