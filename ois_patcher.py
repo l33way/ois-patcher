@@ -116,6 +116,8 @@ and any conflicting entry is neutralized, since a hardcoded relocation
 entry pointing into overwritten bytes corrupts them at load time
 regardless of what replaced them.
 """
+from __future__ import annotations
+
 import argparse
 import os
 import re
@@ -3614,7 +3616,10 @@ def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
     cave.extend(bytes.fromhex("8d4d0883fb100f43cf"))  # lea ecx,[ebp+8]; cmp ebx,0x10; cmovae ecx,edi
 
     for str_va, id_val in ((s_skip_va, 0x43), (s_always_va, 0x44), (s_alt_va, 0x45)):
-        cave.extend(b"\xBA" + struct.pack("<I", str_va))
+        # PIC: call $+5; pop edx; add edx, (str_va - .pic)
+        cave.extend(b"\xE8\x00\x00\x00\x00")
+        pic_va = base_va + len(cave)
+        cave.extend(b"\x5A\x81\xC2" + struct.pack("<i", str_va - pic_va))
         cave.extend(b"\xE8" + struct.pack("<i", cstr_eq_va - (base_va + len(cave) + 5)))
         cave.extend(b"\x84\xC0\x74\x0A")  # test al, al; jz +10
         cave.extend(b"\xBE" + struct.pack("<I", id_val))  # mov esi, id_val
@@ -3623,11 +3628,14 @@ def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
     cave.extend(b"\x33\xF6")  # xor esi, esi
     cave.extend(b"\xE9" + struct.pack("<i", str_ret_va - (base_va + len(cave) + 5)))
 
-    # cave_get_bool_ptr: extends 0x4dcee0 switch
+    # cave_get_bool_ptr: extends 0x4dcee0 switch (PIC)
     cave_bool_va = base_va + len(cave)
     for id_val, target_va in ((0x43, va_skipintro), (0x44, va_alwaysshow), (0x45, va_alttext)):
-        cave.extend(bytes([0x83, 0xF9, id_val, 0x75, 0x06]))  # cmp ecx, id_val; jne +6
-        cave.extend(b"\xB8" + struct.pack("<I", target_va) + b"\xC3")  # mov eax, target_va; ret
+        # cmp ecx, id_val; jne +12 (skips call(5)+pop(1)+add(5)+ret(1) = 12 bytes)
+        cave.extend(bytes([0x83, 0xF9, id_val, 0x75, 0x0C]))
+        cave.extend(b"\xE8\x00\x00\x00\x00")
+        pic_va = base_va + len(cave)
+        cave.extend(b"\x58\x05" + struct.pack("<i", target_va - pic_va) + b"\xC3")  # pop eax; add eax, delta; ret
 
     cave.extend(b"\x49\x83\xF9\x41")  # dec ecx; cmp ecx, 0x41
     cave.extend(b"\x0F\x87" + struct.pack("<i", bool_default_va - (base_va + len(cave) + 6)))
@@ -3737,7 +3745,7 @@ def fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, serv
 
     guard_stub_va = emcon_stub_va + len(emcon_stub)
     guard_stub = bytearray()
-    guard_stub += bytes.fromhex("80796300751980791C00751333C0807C011E00740B4083F8047CF4")
+    guard_stub += bytes.fromhex("80796300751A80791C00751433C0807C011E00740B4083F8047CF3")
     guard_stub += b"\xE9" + struct.pack("<i", CONNECT_FN - (guard_stub_va + len(guard_stub) + 5))
     guard_stub += bytes.fromhex("C20400")
 
@@ -3926,27 +3934,31 @@ def fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor):
         return cave_cursor
 
     cave_va = ptch_va + cave_cursor
-    # Build loop body with exact computed short-jump displacements.
+    # PIC base: call $+5; pop edx -> edx = runtime address of pic_va
+    pic_hdr = b"\xE8\x00\x00\x00\x00"
+    pic_va = cave_va + len(pic_hdr)
+    pic_hdr += b"\x5A"  # pop edx
+
+    # Build loop body with exact computed short-jump displacements (all refs relative to edx).
     cmp_w = bytes.fromhex("813cf100050000")     # 7 bytes: cmp [ecx+esi*8], 1280
     cmp_h = bytes.fromhex("817cf104d0020000")   # 8 bytes
     next_part = bytes.fromhex("463bf0")         # inc esi; cmp esi, eax (3 bytes)
     fallback_part = bytes.fromhex("8d70ff")     # lea esi, [eax-1] (3 bytes)
-    # jne skips cmp_h (8) + je (2) = 10 bytes
     jne_to_next = bytes([0x75, len(cmp_h) + 2])
-    # je skips next_part (3) + jl (2) + fallback_part (3) = 8 bytes
     je_to_found = bytes([0x74, len(next_part) + 2 + len(fallback_part)])
     loop_len_before_jl = len(cmp_w) + len(jne_to_next) + len(cmp_h) + len(je_to_found) + len(next_part)
     jl_rel = -(loop_len_before_jl + 2)
     jl_to_loop = bytes([0x7C, jl_rel & 0xFF])
     store_part = (
-        b"\x89\x35" + struct.pack("<I", disp_idx_va)  # mov [disp_idx_va], esi
-        + bytes.fromhex("8d0cf1")                     # lea ecx, [ecx+esi*8]
+        b"\x89\xB2" + struct.pack("<i", disp_idx_va - pic_va)  # mov [edx+delta], esi
+        + bytes.fromhex("8d0cf1")                              # lea ecx, [ecx+esi*8]
     )
     body = cmp_w + jne_to_next + cmp_h + je_to_found + next_part + jl_to_loop + fallback_part + store_part
     prefix = (
-        b"\x8B\x0D" + struct.pack("<I", vec_begin_va)  # mov ecx, [vec_begin_va]
-        + b"\xA1" + struct.pack("<I", vec_end_va)      # mov eax, [vec_end_va]
-        + bytes.fromhex("2bc1c1f80385c0")              # sub eax,ecx; sar eax,3; test eax,eax
+        pic_hdr
+        + b"\x8B\x8A" + struct.pack("<i", vec_begin_va - pic_va)  # mov ecx, [edx+delta_begin]
+        + b"\x8B\x82" + struct.pack("<i", vec_end_va - pic_va)    # mov eax, [edx+delta_end]
+        + bytes.fromhex("2bc1c1f80385c0")                         # sub eax,ecx; sar eax,3; test eax,eax
     )
     # jle skips xor esi,esi (2) + body
     jle_skip = bytes([0x7E, 2 + len(body)])

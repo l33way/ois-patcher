@@ -134,7 +134,7 @@ def resolve_default_game_dir() -> Path | None:
     if (parent / "ois.exe").is_file() or (parent / "ois.exe.original-backup").is_file():
         return parent
     found = ois_patcher.find_game_dirs()
-    return found[0] if found else None
+    return found[0][0] if found else None
 
 
 def detect_install_status(game_dir: Path) -> dict[str, object]:
@@ -528,6 +528,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self._text = text
             self._command = command
             self._primary = primary
+            self._accent: str | None = None
             self._font = bold_font
             self._radius = radius
             self._state = "normal"
@@ -546,6 +547,12 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self._font.configure(weight="bold" if primary else "normal")
             self._redraw()
 
+        def set_accent(self, accent: str | None) -> None:
+            """Set optional accent style ('warn' for out-of-date update button)."""
+            self._accent = accent
+            self._font.configure(weight="bold" if (self._primary or accent) else "normal")
+            self._redraw()
+
         def configure(self, cnf=None, **kw):  # type: ignore[override]
             if "state" in kw:
                 self._state = str(kw.pop("state"))
@@ -560,6 +567,12 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
         def _palette(self) -> tuple[str, str, str]:
             if self._state == "disabled":
                 return ("#1e2736", "#263244", "#64748b")
+            if self._accent == "warn":
+                if self._pressed:
+                    return ("#b45309", "#fbbf24", "#ffffff")
+                if self._hovered:
+                    return ("#f59e0b", "#fde68a", "#0f172a")
+                return ("#d97706", "#fbbf24", "#ffffff")
             if self._primary:
                 if self._pressed:
                     return (PRIMARY_PRESS, "#38bdf8", "#ffffff")
@@ -813,7 +826,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             ]
             for idx, (label, var) in enumerate(rows):
                 ttk.Label(status_card, text=label, style="Muted.TLabel").grid(row=idx, column=0, sticky="w", padx=(0, 16), pady=2)
-                ttk.Label(status_card, textvariable=var, style="Card.TLabel").grid(row=idx, column=1, sticky="w", pady=2)
+                ttk.Label(status_card, textvariable=var, style="Card.TLabel", wraplength=430, justify="left").grid(row=idx, column=1, sticky="w", pady=2)
 
             shortcut_bar = tk.Frame(status_card, bg=CARD)
             shortcut_bar.grid(row=0, column=2, rowspan=4, sticky="e", padx=(16, 0))
@@ -990,14 +1003,21 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             info = detect_install_status(Path(raw))
             if not info["valid_dir"]:
                 self.client_var.set("ois.exe not found in selected folder")
+                self.patch_btn.set_accent(None)
             elif info["client_state"] == ois_patcher.STATE_PATCHED:
                 ver = info["client_version"] or "legacy"
-                suffix = " (up to date)" if ver == ois_patcher.PATCHER_BUILD_ID else f" (patcher build is v{ois_patcher.PATCHER_BUILD_ID})"
-                self.client_var.set(f"Patched v{ver}{suffix}")
+                if ver == ois_patcher.PATCHER_BUILD_ID:
+                    self.client_var.set(f"Patched v{ver} (up to date)")
+                    self.patch_btn.set_accent(None)
+                else:
+                    self.client_var.set(f"Patched v{ver} (out of date)")
+                    self.patch_btn.set_accent("warn")
             elif info["client_state"] == "unpatched":
                 self.client_var.set("Vanilla (unpatched)")
+                self.patch_btn.set_accent("warn")
             else:
                 self.client_var.set(str(info["client_state"]))
+                self.patch_btn.set_accent(None)
 
             if info["server_state"] == ois_patcher.STATE_MISSING:
                 self.server_var.set("Not present")
