@@ -24,31 +24,7 @@ Usage:
     python ois_patcher.py
     python ois_patcher.py "C:\\path\\to\\Objects in Space"
     python ois_patcher.py "C:\\path\\to\\Objects in Space\\ois.exe"
-    python ois_patcher.py --l Full Stop docked-state exploit: triggering Full Stop while docked
-    silently undocks the ship in every system's eyes except the game's
-    own dock/undock bookkeeping -- no fee, no undocking permission
-    check, no airlock requirement, because the real Undock command
-    never runs.
-  - Save-load crash (or hang) on a module identifier that no longer
-    resolves -- e.g. a save or hand-edited ship data still referencing
-    a module id this same project's own LADAR rename retired. Two
-    independent bugs fixed together: a missing null-check on the
-    result of resolving the identifier, and a save-file read-position
-    desync in the failure path that otherwise turns the crash into a
-    hang instead of actually fixing it.
-
-Applies to ois_server.exe (ships alongside ois.exe in every Windows
-Steam install):
-  - Both halves of the same Pirate Hunt crash as above -- ois.exe and
-    ois_server.exe both compile the same vulnerable function, at
-    different addresses. Patched separately (own backup, own .ptch
-    section); skipped quietly in the rare case it's genuinely missing
-    (e.g. a modified install).
-
-Every patch site's original bytes are verified before being touched; if
-they don't match (wrong game version, already patched, modded some
-other way), the affected patch is skipped with a warning rather than
-guessing -- this script never overwrites bytes it hasn't confirmed itist-installs
+    python ois_patcher.py --list-installs
     python ois_patcher.py --status
     python ois_patcher.py --uninstall
     python ois_patcher.py --update

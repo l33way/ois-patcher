@@ -66,7 +66,7 @@ jobs:
           version="${{ steps.version.outputs.version }}"
           staging="oisbugfix-patcher-${version}"
           mkdir "$staging"
-          cp README.md CHANGELOG.md LICENSE requirements.txt ois_patcher.py ois_launcher.py launch_patcher_linux.sh launch_patcher_windows.bat apply_data_fixes.py text_fixes.py gog_port.py "$staging"/
+          cp README.md CHANGELOG.md LICENSE SECURITY.md bugs.md requirements.txt ois_patcher.py ois_launcher.py launch_patcher_linux.sh launch_patcher_windows.bat apply_data_fixes.py text_fixes.py gog_port.py dll_update.py "$staging"/
           cp -r mod "$staging"/
           zip -r "${staging}.zip" "$staging"
           echo "zip_name=${staging}.zip" >> "$GITHUB_OUTPUT"
