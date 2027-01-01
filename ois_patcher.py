@@ -3978,6 +3978,50 @@ def fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(cave)
 
 
+def fix_fmod_system_create_compat(data, pe, ptch_va, ptch_off, cave_cursor):
+    """Support FMOD 2.02+ (2-arg FMOD_System_Create with headerversion) alongside 1.10 / 2.01."""
+    label = "FMOD 2.02+ compatibility (auto-detect headerversion in FMOD_System_Create)"
+    call_va = 0x004032C0
+    iat_va = 0x005CF308
+
+    expected = b"\xFF\x15" + struct.pack("<I", iat_va)
+    if verify_site(data, pe, call_va, expected, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    cave_va = ptch_va + cave_cursor
+    cave = bytearray()
+    # PIC base: call $+5; pop ecx
+    cave.extend(b"\xE8\x00\x00\x00\x00")
+    pic_va = cave_va + len(cave)
+    cave.extend(b"\x59")  # pop ecx
+    # mov eax, [ecx + (iat_va - pic_va)] (IAT slot -> FMOD_System_Create)
+    cave.extend(b"\x8B\x81" + struct.pack("<i", iat_va - pic_va))
+    # cmp dword ptr [eax+3], 0x050c458b (mov eax,[ebp+0xc]; add eax,-VER)
+    cave.extend(bytes.fromhex("8178038b450c05"))
+    cave.extend(bytes.fromhex("7402"))  # je .v202
+    cave.extend(bytes.fromhex("ffe0"))  # jmp eax (FMOD 1.10 / 2.01)
+    # .v202: extract expected headerversion from -(imm32 at [eax+7]) and pass as arg2
+    cave.extend(bytes.fromhex(
+        "8b4807"    # mov ecx, [eax+7]
+        "f7d9"      # neg ecx
+        "5a"        # pop edx (ret addr)
+        "870c24"    # xchg ecx, [esp] (ecx=system**, [esp]=headerversion)
+        "51"        # push ecx (system**)
+        "52"        # push edx (ret addr)
+        "ffe0"      # jmp eax
+    ))
+    cave.extend(b"\x90" * (-len(cave) % 4))
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
+
+    call_off = _checked_offset(pe, call_va)
+    data[call_off:call_off + 6] = b"\xE8" + struct.pack("<i", cave_va - (call_va + 5)) + b"\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(cave)
+
+
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -5573,6 +5617,7 @@ def main():
     cave_cursor = fix_station_to_ship_crash(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_fmod_system_create_compat(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_mail_select_out_of_range(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_config_blank_line_log(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_eng_move_empty_slot(data, pe, ptch_va, ptch_off, cave_cursor)
