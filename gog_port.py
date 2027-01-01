@@ -145,6 +145,8 @@ DERIVED = {
     0x617bd8: 0x616a68, 0x618050: 0x616ee0, 0x5299d3: 0x528b23, 0x5299e3: 0x528b33, 0x620d94: 0x61f93c,
     # fix_options_menu_extras (Options [NEW!] + Skip Intro / Always Show Menu / Alt Text)
     0x529b47: 0x528c97, 0x529b57: 0x528ca7, 0x620d78: 0x61f920,
+    # fix_default_resolution_fallback (1280x720 or largest mode instead of 320x200)
+    0x4b1c71: 0x4b1c71, 0x4b1c86: 0x4b1c86, 0x65d764: 0x65c62c, 0x65706c: 0x656074,
     0x4dce85: 0x4dce55, 0x4dce50: 0x4dce20, 0x4dce8c: 0x4dce5c,
     0x4dcee0: 0x4dceb0, 0x4dceea: 0x4dceba, 0x4dd19b: 0x4dd16b,
     0x65d509: 0x65c3d1, 0x65d505: 0x65c3ce, 0x65d508: 0x65c3d0,
@@ -173,7 +175,7 @@ PORTED = [
     "fix_free_station_undock_permission", "fix_depot_hail", "fix_spinup_label",
     "fix_brand_new_config_label", "fix_version_notes", "fix_options_menu_extras",
     "fix_emcon_restore_iff", "fix_pwr_connect_open_module_guard",
-    "fix_recheck_tabs_rebuild_topbar",
+    "fix_recheck_tabs_rebuild_topbar", "fix_default_resolution_fallback",
 ]
 
 # Client fixes that need no table: their code and data sit at the same addresses in both builds (they applied on GOG before

@@ -480,6 +480,14 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(ois_launcher.compare_versions("0.4.2", "0.4.3-PR_0.1"), -1)
         self.assertEqual(ois_launcher.compare_versions("0.4.3-PR_0.1", "0.4.3-PR_0.2"), -1)
 
+    def test_resolution_exceeds_screen(self):
+        import ois_launcher
+
+        self.assertTrue(ois_launcher.resolution_exceeds_screen("3840x2160", 2560, 1600))
+        self.assertFalse(ois_launcher.resolution_exceeds_screen("2560x1600", 2560, 1600))
+        self.assertFalse(ois_launcher.resolution_exceeds_screen("1920x1080", 2560, 1600))
+        self.assertFalse(ois_launcher.resolution_exceeds_screen("bad", 2560, 1600))
+
 
 class ToolScriptTests(unittest.TestCase):
     def _assert_script_succeeds(self, relative_path):

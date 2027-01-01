@@ -284,6 +284,15 @@ COMMON_RESOLUTIONS = [
 ]
 
 
+def resolution_exceeds_screen(res: str, screen_w: int, screen_h: int) -> bool:
+    """Return True if a 'WxH' resolution string is larger than the given screen size."""
+    parts = res.strip().lower().split("x")
+    if len(parts) != 2 or not all(p.isdigit() and int(p) > 0 for p in parts):
+        return False
+    w, h = int(parts[0]), int(parts[1])
+    return screen_w > 0 and screen_h > 0 and (w > screen_w or h > screen_h)
+
+
 def resolve_cfg_path(game_dir: Path) -> Path:
     """Return the path to ObjectsInSpace/objectsinspace.cfg inside a game directory."""
     return game_dir / "ObjectsInSpace" / "objectsinspace.cfg"
@@ -1133,11 +1142,12 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
         def _save_update_settings(self) -> None:
             selected = self.fork_var.get().strip() or FORK_AUTO_LABEL
             include_pre = bool(self.include_prerelease_var.get())
-            self.launcher_settings = {
+            settings: dict[str, object] = {
                 "fork": selected,
                 "include_prereleases": include_pre,
             }
-            path = save_launcher_settings(self.launcher_settings)
+            self.launcher_settings = settings
+            path = save_launcher_settings(settings)
             self.repo_slug = resolve_effective_repo(selected, self.detected_repo)
             self.release_url = f"https://github.com/{self.repo_slug}/releases"
             self._append_log(f"[update source] Saved {path} -> {self.repo_slug} (pre-releases={'on' if include_pre else 'off'})\n")
@@ -1171,6 +1181,16 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             if len(parts) != 2 or not all(p.isdigit() and int(p) > 0 for p in parts):
                 messagebox.showerror("Invalid Resolution", "Resolution must look like WxH (for example 1920x1080).")
                 return False
+            scr_w = self.root.winfo_screenwidth()
+            scr_h = self.root.winfo_screenheight()
+            if resolution_exceeds_screen(res, scr_w, scr_h):
+                if not messagebox.askyesno(
+                    "Resolution Larger Than Screen",
+                    f"{res} is larger than your detected screen ({scr_w}x{scr_h}).\n\n"
+                    "Objects in Space rejects unsupported resolutions and falls back to its default mode.\n"
+                    "Save it anyway?",
+                ):
+                    return False
             updates: dict[str, str] = {}
             for key, var in self.cfg_vars.items():
                 if isinstance(var, tk.BooleanVar):

@@ -3912,6 +3912,65 @@ def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(blob)
 
 
+def fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor):
+    """When config displayRes is invalid, fall back to 1280x720 (or largest mode) instead of 320x200."""
+    label = "Invalid resolution fallback: 1280x720 (or largest mode) instead of 320x200"
+    hook_va = 0x004B1C71
+    ret_va = 0x004B1C86
+    vec_begin_va = 0x0065D760
+    vec_end_va = 0x0065D764
+    disp_idx_va = 0x0065706C
+
+    expected = (
+        bytes.fromhex("ff71048d85d8dfffffc705")
+        + struct.pack("<I", disp_idx_va)
+        + bytes.fromhex("00000000ff31")
+    )
+    if verify_site(data, pe, hook_va, expected, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    cave_va = ptch_va + cave_cursor
+    # Build loop body with exact computed short-jump displacements.
+    cmp_w = bytes.fromhex("813cf100050000")     # 7 bytes: cmp [ecx+esi*8], 1280
+    cmp_h = bytes.fromhex("817cf104d0020000")   # 8 bytes
+    next_part = bytes.fromhex("463bf0")         # inc esi; cmp esi, eax (3 bytes)
+    fallback_part = bytes.fromhex("8d70ff")     # lea esi, [eax-1] (3 bytes)
+    # jne skips cmp_h (8) + je (2) = 10 bytes
+    jne_to_next = bytes([0x75, len(cmp_h) + 2])
+    # je skips next_part (3) + jl (2) + fallback_part (3) = 8 bytes
+    je_to_found = bytes([0x74, len(next_part) + 2 + len(fallback_part)])
+    loop_len_before_jl = len(cmp_w) + len(jne_to_next) + len(cmp_h) + len(je_to_found) + len(next_part)
+    jl_rel = -(loop_len_before_jl + 2)
+    jl_to_loop = bytes([0x7C, jl_rel & 0xFF])
+    store_part = (
+        b"\x89\x35" + struct.pack("<I", disp_idx_va)  # mov [disp_idx_va], esi
+        + bytes.fromhex("8d0cf1")                     # lea ecx, [ecx+esi*8]
+    )
+    body = cmp_w + jne_to_next + cmp_h + je_to_found + next_part + jl_to_loop + fallback_part + store_part
+    prefix = (
+        b"\x8B\x0D" + struct.pack("<I", vec_begin_va)  # mov ecx, [vec_begin_va]
+        + b"\xA1" + struct.pack("<I", vec_end_va)      # mov eax, [vec_end_va]
+        + bytes.fromhex("2bc1c1f80385c0")              # sub eax,ecx; sar eax,3; test eax,eax
+    )
+    # jle skips xor esi,esi (2) + body
+    jle_skip = bytes([0x7E, 2 + len(body)])
+    epilog = bytes.fromhex("ff71048d85d8dfffff") + bytes.fromhex("ff31")
+    cave = prefix + jle_skip + b"\x33\xF6" + body + epilog
+    cave += b"\xE9" + struct.pack("<i", ret_va - (cave_va + len(cave) + 5))
+    cave += b"\x90" * (-len(cave) % 4)
+
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
+    hook_off = _checked_offset(pe, hook_va)
+    patch = b"\xE9" + struct.pack("<i", cave_va - (hook_va + 5))
+    patch += b"\x90" * (len(expected) - len(patch))
+    data[hook_off:hook_off + len(expected)] = patch
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(cave)
+
+
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     label = "Resolution setting: one click per distinct resolution (duplicate refresh-rate modes removed)"
     SITE, SKIP_APPEND, GO_APPEND = 0x004B0B47, 0x004B0B6A, 0x004B0B4D
@@ -5506,6 +5565,7 @@ def main():
     cave_cursor = fix_nav_jump_range_efficiency(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_station_to_ship_crash(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_mail_select_out_of_range(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_config_blank_line_log(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_eng_move_empty_slot(data, pe, ptch_va, ptch_off, cave_cursor)
