@@ -180,21 +180,35 @@ def build_lab_lookups(lab: dict[str, Any]) -> tuple[dict[str, str], dict[int, st
     return mod_names, comp_names, hull_choices
 
 
-def load_game_catalog(assets_dir: Path) -> tuple[dict[str, str], dict[str, list[str]], dict[int, str], dict[int, str]]:
+def load_game_catalog(
+    assets_dir: Path,
+    mod_dir: Path | None = None,
+) -> tuple[
+    dict[str, str],
+    dict[str, list[str]],
+    dict[int, str],
+    dict[int, str],
+    dict[str, dict[str, list[int]]],
+    dict[int, dict[str, float]],
+]:
     """Parse real module/component info straight from the game's assets/ folder.
 
-    Returns (mod_names, mod_slots, comp_names, comp_types):
-      - mod_names:  mod_id -> "MkIV [Akimov] (generator)"
-      - mod_slots:  mod_id -> ["roaut", "roaut", ...] (exact slot count & type)
-      - comp_names: comp_id -> "HN-4 [ConnexT] (hapnode)"
-      - comp_types: comp_id -> "hapnode"
+    Returns (mod_names, mod_slots, comp_names, comp_types, mod_configs, comp_stats).
+    If mod_dir (e.g. ObjectsInSpace/mods/oisbugfix) exists, its modules_*.txt
+    override vanilla files so renamed IDs like mkxladrt/mkxladr2 resolve too.
     """
     mod_names: dict[str, str] = {}
     mod_slots: dict[str, list[str]] = {}
     comp_names: dict[int, str] = {}
     comp_types: dict[int, str] = {}
+    mod_configs: dict[str, dict[str, list[int]]] = {}
+    comp_stats: dict[int, dict[str, float]] = {}
     if not assets_dir.is_dir():
-        return mod_names, mod_slots, comp_names, comp_types
+        return mod_names, mod_slots, comp_names, comp_types, mod_configs, comp_stats
+
+    def _fval(blk: str, key: str, default: float) -> float:
+        m = re.search(rf"(?im)^\s*{key}\s*=\s*(-?\d+(?:\.\d+)?)", blk)
+        return float(m.group(1)) if m else default
 
     # 1) Components
     comp_file = assets_dir / "components.txt"
@@ -213,6 +227,12 @@ def load_game_catalog(assets_dir: Path) -> tuple[dict[str, str], dict[str, list[
             ct = mc.group(1).lower() if mc else ""
             comp_types[cid] = ct
             comp_names[cid] = f"{nm}{mfr}" + (f" ({ct})" if ct else "")
+            comp_stats[cid] = {
+                "eff": _fval(blk, "efficiencymodifier", 0.0),
+                "em": _fval(blk, "emissionsmodifier", 0.0),
+                "pwr": _fval(blk, "powermodifier", 0.0),
+                "sturd": _fval(blk, "sturdiness", 0.0),
+            }
 
     # 2) Component interfaces (slot counts + slot types per module id)
     if_slots: dict[str, list[str]] = {}
@@ -226,8 +246,13 @@ def load_game_catalog(assets_dir: Path) -> tuple[dict[str, str], dict[str, list[
             slots = [m.group(1).lower() for m in re.finditer(r"(?im)^\s*componentslot\s*=\s*([a-zA-Z0-9_]+)", blk)]
             if_slots[mi.group(1).lower()] = slots
 
-    # 3) Modules
-    for mf in sorted(assets_dir.glob("modules_*.txt")):
+    # 3) Modules (prefer mod_dir override if present)
+    mod_files: dict[str, Path] = {p.name: p for p in sorted(assets_dir.glob("modules_*.txt"))}
+    if mod_dir and mod_dir.is_dir():
+        for p in sorted(mod_dir.glob("modules_*.txt")):
+            mod_files[p.name] = p
+
+    for mf in sorted(mod_files.values(), key=lambda p: p.name):
         text = mf.read_text(encoding="utf-8", errors="replace")
         for blk in re.findall(r"(?is)begin\s+module\s*(.*?)end\s+module", text):
             mi = re.search(r"(?im)^\s*id\s*=\s*(\S+)", blk)
@@ -241,15 +266,62 @@ def load_game_catalog(assets_dir: Path) -> tuple[dict[str, str], dict[str, list[
             mfr = f" [{mm.group(1)}]" if mm else ""
             tp = f" ({mt.group(1)})" if mt else ""
             mod_names[mid] = f"{nm}{mfr}{tp}"
+
+            cfgs: dict[str, list[int]] = {}
+            for cm in re.finditer(r"(?im)^\s*configuration\s*=\s*([^,\s]+)\s*,(.+)$", blk):
+                cname = cm.group(1).strip().lower()
+                ids: list[int] = []
+                for tok in cm.group(2).split(","):
+                    tok = tok.strip()
+                    if not tok:
+                        continue
+                    try:
+                        ids.append(int(tok))
+                    except ValueError:
+                        ids.append(-1)
+                if ids:
+                    cfgs[cname] = ids
+            if cfgs:
+                mod_configs[mid] = cfgs
+
             if mid in if_slots:
                 mod_slots[mid] = if_slots[mid]
-            else:
-                # Fallback: infer slot count from first configuration= line
-                mc = re.search(r"(?im)^\s*configuration\s*=\s*[^,]+,(.+)$", blk)
-                if mc:
-                    mod_slots[mid] = [""] * len([x for x in mc.group(1).split(",") if x.strip()])
+            elif "new" in cfgs:
+                mod_slots[mid] = [""] * len(cfgs["new"])
+            elif cfgs:
+                mod_slots[mid] = [""] * len(next(iter(cfgs.values())))
 
-    return mod_names, mod_slots, comp_names, comp_types
+    # Friendly aliases for ois-patcher renamed LADAR IDs if not loaded from mod_dir
+    for alias, orig in (("mkxladrt", "mkx-ladar-a-t"), ("mkxladr2", "mkx-ladar-a-2")):
+        if alias not in mod_names and orig in mod_names:
+            mod_names[alias] = mod_names[orig]
+        if alias not in mod_slots and orig in mod_slots:
+            mod_slots[alias] = mod_slots[orig]
+        if alias not in mod_configs and orig in mod_configs:
+            mod_configs[alias] = mod_configs[orig]
+
+    return mod_names, mod_slots, comp_names, comp_types, mod_configs, comp_stats
+
+
+def pick_best_part_for_slot(
+    slot_type: str,
+    preset: str,
+    comp_types: dict[int, str],
+    comp_stats: dict[int, dict[str, float]],
+) -> int:
+    """Pick the best component ID for `slot_type` under `preset`."""
+    candidates = [cid for cid, ct in comp_types.items() if ct == slot_type and cid in comp_stats]
+    if not candidates:
+        return -1
+    if preset == "efficiency":
+        return max(candidates, key=lambda c: (comp_stats[c]["eff"], -comp_stats[c]["em"], -comp_stats[c]["pwr"]))
+    if preset == "stealth":
+        return min(candidates, key=lambda c: (comp_stats[c]["em"], comp_stats[c]["pwr"], -comp_stats[c]["eff"]))
+    if preset == "lowpower":
+        return min(candidates, key=lambda c: (comp_stats[c]["pwr"], comp_stats[c]["em"], -comp_stats[c]["eff"]))
+    if preset == "durability":
+        return max(candidates, key=lambda c: (comp_stats[c]["sturd"], comp_stats[c]["eff"]))
+    return candidates[0]
 
 
 # ---------------------------------------------------------------------------
@@ -586,6 +658,8 @@ def run_gui(initial_file: Path | None = None) -> int:
             self.mod_names, self.comp_names, self.hull_choices = build_lab_lookups(self.lab)
             self.mod_slots: dict[str, list[str]] = {}
             self.comp_types: dict[int, str] = {}
+            self.mod_configs: dict[str, dict[str, list[int]]] = {}
+            self.comp_stats: dict[int, dict[str, float]] = {}
             self._selected_mod_idx: int | None = None
             self._slot_widgets: list[tuple[tk.StringVar, tk.StringVar]] = []
             self._slot_labels: list[Any] = []
@@ -766,6 +840,34 @@ def run_gui(initial_file: Path | None = None) -> int:
             ttk.Label(hdr, textvariable=self.mod_hdr_var, style="Sec.TLabel").pack(side="left")
             ttk.Button(hdr, text="Repair Module Parts", command=self._repair_selected_mod).pack(side="right")
             ttk.Button(hdr, text="Apply Slot Edits", command=self._apply_slot_edits).pack(side="right", padx=6)
+
+            preset_bar = tk.Frame(right, bg=CARD)
+            preset_bar.pack(fill="x", pady=(0, 8))
+            ttk.Label(preset_bar, text="Auto-Fit:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+            for lbl, key in (
+                ("Max Efficiency", "efficiency"),
+                ("Quiet / Stealth", "stealth"),
+                ("Low Power", "lowpower"),
+                ("Max Durability", "durability"),
+                ("Stock (New)", "new"),
+            ):
+                ttk.Button(
+                    preset_bar,
+                    text=lbl,
+                    command=lambda k=key: self._apply_preset(k),
+                ).pack(side="left", padx=2)
+            self.preset_all_var = tk.BooleanVar(value=False)
+            tk.Checkbutton(
+                preset_bar,
+                text="All modules",
+                variable=self.preset_all_var,
+                bg=CARD,
+                fg=FG,
+                selectcolor="#0d1117",
+                activebackground=CARD,
+                activeforeground=FG,
+                highlightthickness=0,
+            ).pack(side="right", padx=(6, 0))
 
             canvas = tk.Canvas(right, bg=CARD, highlightthickness=0)
             sb = ttk.Scrollbar(right, orient="vertical", command=canvas.yview)
@@ -993,7 +1095,8 @@ def run_gui(initial_file: Path | None = None) -> int:
             assets = self._guess_assets_dir()
             if not assets:
                 return
-            mnames, mslots, cnames, ctypes = load_game_catalog(assets)
+            mod_dir = assets.parent / "ObjectsInSpace" / "mods" / "oisbugfix"
+            mnames, mslots, cnames, ctypes, mcfgs, cstats = load_game_catalog(assets, mod_dir if mod_dir.is_dir() else None)
             if mnames:
                 self.mod_names.update(mnames)
             if mslots:
@@ -1002,9 +1105,58 @@ def run_gui(initial_file: Path | None = None) -> int:
                 self.comp_names.update(cnames)
             if ctypes:
                 self.comp_types = ctypes
+            if mcfgs:
+                self.mod_configs = mcfgs
+            if cstats:
+                self.comp_stats = cstats
             self._comp_values = ["-1 — (empty)"] + [
                 f"{cid} — {self.comp_names[cid]}" for cid in sorted(self.comp_names)
             ]
+
+        def _apply_preset(self, preset: str) -> None:
+            if not self.sv:
+                return
+            if self.preset_all_var.get():
+                targets = list(range(len(self.sv.modules)))
+            elif self._selected_mod_idx is not None:
+                targets = [self._selected_mod_idx]
+            else:
+                self.status_var.set("Select a module first (or check 'All modules').")
+                return
+
+            updated = 0
+            for idx in targets:
+                m = self.sv.modules[idx]
+                mid = m.mod_id.lower()
+                slots = self.mod_slots.get(mid, [])
+                if preset == "new":
+                    cfg = self.mod_configs.get(mid, {}).get("new")
+                    if not cfg:
+                        continue
+                    for i in range(20):
+                        cid = cfg[i] if i < len(cfg) else -1
+                        m.comps[i] = [cid, 100.0 if cid >= 0 else 0.0]
+                    updated += 1
+                else:
+                    if not slots or not self.comp_stats:
+                        continue
+                    for i in range(20):
+                        if i < len(slots) and slots[i]:
+                            cid = pick_best_part_for_slot(slots[i], preset, self.comp_types, self.comp_stats)
+                            m.comps[i] = [cid, 100.0 if cid >= 0 else 0.0]
+                        else:
+                            m.comps[i] = [-1, 0.0]
+                    updated += 1
+
+            self._on_mod_select()
+            nice = {
+                "efficiency": "Max Efficiency",
+                "stealth": "Quiet / Stealth",
+                "lowpower": "Low Power",
+                "durability": "Max Durability",
+                "new": "Stock (New)",
+            }.get(preset, preset)
+            self.status_var.set(f"Applied '{nice}' preset to {updated} module(s) (click Save to write).")
 
         def _refresh_modules(self) -> None:
             self.mod_list.delete(0, "end")
