@@ -443,7 +443,7 @@ def add_ptch_section(data) -> tuple[int, int, int]:
 
     sa = int(opt_header.SectionAlignment)
     new_va = ((last_section.VirtualAddress + last_section.Misc_VirtualSize + sa - 1) // sa) * sa
-    new_virtual_size = 0x1000
+    new_virtual_size = 0x2000
     new_size_of_image = ((new_va + new_virtual_size + sa - 1) // sa) * sa
 
     IMAGE_SCN_CNT_CODE = 0x00000020
