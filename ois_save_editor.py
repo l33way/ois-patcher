@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import struct
 import threading
@@ -43,6 +44,70 @@ STARTER_HULLS = [
 ]
 
 HULL_SECTION_NAMES = ["Bow", "Stern", "Port", "Starboard", "Primary"]
+
+_FLAG_DEF_RE = re.compile(
+    r"(?im)^\s*(?:req|setflag|unsetflag|flag|attackflag|despawnflag|cancelattackflag)\s*=\s*!?([a-zA-Z0-9_\-]+)"
+)
+_CONV_DONE_RE = re.compile(r"^(.+?conv)(\d+)done$", re.I)
+_DYNAMIC_FLAG_PREFIXES = (
+    "has_module_",
+    "has_component_",
+    "has_destroyed_",
+    "has_disabled_",
+    "failed_hacking_",
+    "visited_sector_",
+    "in_sector_",
+    "aboard_",
+    "earthgate_",
+    "has_enceladus",
+    "has_grappler",
+    "has_hacking_module",
+    "has_jump_drive",
+)
+
+
+def scan_game_flags(assets_dir: Path) -> list[str]:
+    """Scan assets/*.txt for every unique flag referenced by the game."""
+    if not assets_dir.is_dir():
+        return []
+    flags: set[str] = set()
+    for fn in assets_dir.glob("*.txt"):
+        try:
+            text = fn.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in _FLAG_DEF_RE.finditer(text):
+            flags.add(m.group(1).lower())
+    return sorted(flags)
+
+
+def find_broken_flags(save_flags: list[str], known_flags: set[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """Return (missing_prereqs, unknown_flags) for a save's flag list.
+
+    missing_prereqs: list of (flag_present, missing_prereq_flag) where
+        `<prefix>conv<N>done` is set without `<prefix>conv<N-1>done` (only when
+        the prerequisite flag actually exists in known_flags).
+    unknown_flags: flags not matching any known game flag (excluding dynamic
+        engine prefixes).
+    """
+    present = {f.lower() for f in save_flags}
+    missing: list[tuple[str, str]] = []
+    unknown: list[str] = []
+    for f in save_flags:
+        fl = f.lower()
+        m = _CONV_DONE_RE.match(fl)
+        if m:
+            prefix, num = m.group(1), int(m.group(2))
+            if num > 1:
+                prev_done = f"{prefix}{num - 1}done"
+                if prev_done in known_flags and prev_done not in present:
+                    missing.append((f, prev_done))
+                prev_start = f"{prefix}{num}"
+                if prev_start in known_flags and prev_start not in present:
+                    missing.append((f, prev_start))
+        if known_flags and fl not in known_flags and not fl.startswith(_DYNAMIC_FLAG_PREFIXES):
+            unknown.append(f)
+    return missing, unknown
 
 
 # ---------------------------------------------------------------------------
@@ -439,8 +504,8 @@ def run_gui(initial_file: Path | None = None) -> int:
         def __init__(self, root: tk.Tk) -> None:
             self.root = root
             self.root.title("Objects in Space — Save Editor")
-            self.root.geometry("1040x700")
-            self.root.minsize(900, 600)
+            self.root.geometry("1220x800")
+            self.root.minsize(1020, 680)
             self.root.configure(bg=BG)
 
             self.save_path: Path | None = None
@@ -451,6 +516,8 @@ def run_gui(initial_file: Path | None = None) -> int:
             self._slot_widgets: list[tuple[tk.StringVar, tk.StringVar]] = []
             self._slot_combos: list[Any] = []
             self._filtered_flags: list[str] = []
+            self._all_game_flags: list[str] = []
+            self._filtered_game_flags: list[str] = []
 
             self._style()
             self._build_ui()
@@ -664,30 +731,70 @@ def run_gui(initial_file: Path | None = None) -> int:
                 ("Hacking", "failed_hacking_"),
             ):
                 ttk.Button(top, text=lbl, command=lambda p=pat: self.flag_filter_var.set(p)).pack(side="left", padx=2)
-            ttk.Button(top, text="Clear failed_hacking_*", command=self._clear_hack_flags).pack(side="right")
+            ttk.Button(top, text="Clear failed_hacking_*", command=self._clear_hack_flags).pack(side="right", padx=(4, 0))
+            ttk.Button(top, text="Check Broken Flags", command=self._check_broken_flags).pack(side="right", padx=4)
+            ttk.Button(top, text="Scan Game Flags", command=self._scan_game_flags_clicked).pack(side="right", padx=4)
 
-            mid = ttk.Frame(self.tab_flags, style="Card.TFrame", padding=10)
-            mid.pack(fill="both", expand=True)
+            split = ttk.Frame(self.tab_flags)
+            split.pack(fill="both", expand=True)
+            split.columnconfigure(0, weight=1)
+            split.columnconfigure(1, weight=1)
+            split.rowconfigure(0, weight=1)
+
+            left = ttk.Frame(split, style="Card.TFrame", padding=10)
+            left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+            ttk.Label(left, text="Flags in Save", style="Sec.TLabel").pack(anchor="w", pady=(0, 6))
+            lf_inner = tk.Frame(left, bg=CARD)
+            lf_inner.pack(fill="both", expand=True)
             self.flag_list = tk.Listbox(
-                mid, bg="#0d1117", fg=FG, selectbackground=ACCENT, selectforeground="#000000",
+                lf_inner, bg="#0d1117", fg=FG, selectbackground=ACCENT, selectforeground="#000000",
                 relief="flat", highlightthickness=1, highlightbackground=BORDER,
             )
             self.flag_list.pack(side="left", fill="both", expand=True)
-            fsb = ttk.Scrollbar(mid, orient="vertical", command=self.flag_list.yview)
+            fsb = ttk.Scrollbar(lf_inner, orient="vertical", command=self.flag_list.yview)
             fsb.pack(side="right", fill="y")
             self.flag_list.configure(yscrollcommand=fsb.set)
-
-            bot = ttk.Frame(self.tab_flags, style="Card.TFrame", padding=10)
-            bot.pack(fill="x", pady=(8, 0))
+            left_btns = tk.Frame(left, bg=CARD)
+            left_btns.pack(fill="x", pady=(8, 0))
             self.new_flag_var = tk.StringVar()
-            self._entry(bot, self.new_flag_var, 34).pack(side="left", ipady=3, padx=(0, 8))
-            ttk.Button(bot, text="Add Flag", command=self._add_flag).pack(side="left", padx=3)
-            ttk.Button(bot, text="Remove Selected", command=self._remove_flag).pack(side="left", padx=3)
+            self._entry(left_btns, self.new_flag_var, 26).pack(side="left", ipady=3, padx=(0, 6))
+            ttk.Button(left_btns, text="Add", command=self._add_flag).pack(side="left", padx=2)
+            ttk.Button(left_btns, text="Remove", command=self._remove_flag).pack(side="left", padx=2)
+
+            right = ttk.Frame(split, style="Card.TFrame", padding=10)
+            right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+            self.game_flags_hdr = tk.StringVar(value="All Game Flags (click Scan Game Flags)")
+            ttk.Label(right, textvariable=self.game_flags_hdr, style="Sec.TLabel").pack(anchor="w", pady=(0, 6))
+            gf_filter_row = tk.Frame(right, bg=CARD)
+            gf_filter_row.pack(fill="x", pady=(0, 6))
+            ttk.Label(gf_filter_row, text="Search:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+            self.game_flag_filter_var = tk.StringVar(value="")
+            self._entry(gf_filter_row, self.game_flag_filter_var, 28).pack(side="left", fill="x", expand=True, ipady=2)
+            self.game_flag_filter_var.trace_add("write", lambda *_a: self._refresh_game_flags())
+
+            rf_inner = tk.Frame(right, bg=CARD)
+            rf_inner.pack(fill="both", expand=True)
+            self.game_flag_list = tk.Listbox(
+                rf_inner, bg="#0d1117", fg=FG, selectbackground=ACCENT, selectforeground="#000000",
+                relief="flat", highlightthickness=1, highlightbackground=BORDER,
+            )
+            self.game_flag_list.pack(side="left", fill="both", expand=True)
+            self.game_flag_list.bind("<Double-Button-1>", lambda _e: self._add_selected_game_flag())
+            gfsb = ttk.Scrollbar(rf_inner, orient="vertical", command=self.game_flag_list.yview)
+            gfsb.pack(side="right", fill="y")
+            self.game_flag_list.configure(yscrollcommand=gfsb.set)
+            right_btns = tk.Frame(right, bg=CARD)
+            right_btns.pack(fill="x", pady=(8, 0))
+            ttk.Button(right_btns, text="Set Selected Flag in Save", command=self._add_selected_game_flag).pack(side="left")
+            ttk.Label(right_btns, text="Double-click a flag to add", style="Muted.TLabel").pack(side="right")
+
+            note_bar = ttk.Frame(self.tab_flags, style="Card.TFrame", padding=(10, 6))
+            note_bar.pack(fill="x", pady=(8, 0))
             ttk.Label(
-                bot,
-                text="Note: Live world/contract/belligerent records sit in the trailing binary section (preserved verbatim for safety).",
+                note_bar,
+                text="Live world/contract/belligerent binary records sit in the trailing section (preserved verbatim for safety).",
                 style="Muted.TLabel",
-            ).pack(side="right")
+            ).pack(anchor="w")
 
         # --- Actions ---
 
@@ -750,6 +857,8 @@ def run_gui(initial_file: Path | None = None) -> int:
             self._refresh_hull_label()
             self._refresh_modules()
             self._refresh_flags()
+            if not self._all_game_flags:
+                self._auto_scan_game_flags()
             self.status_var.set(f"Loaded {path.name} ({len(sv.modules)} modules, {len(sv.flags)} flags).")
 
         def _collect_general(self) -> None:
@@ -893,6 +1002,98 @@ def run_gui(initial_file: Path | None = None) -> int:
             removed = before - len(self.sv.flags)
             self._refresh_flags()
             self.status_var.set(f"Cleared {removed} failed_hacking_* flag(s).")
+
+        def _guess_assets_dir(self) -> Path | None:
+            here = Path(__file__).resolve().parent
+            candidates = [here.parent / "assets"]
+            if self.save_path:
+                candidates += [
+                    self.save_path.parent.parent / "assets",
+                    self.save_path.parent.parent.parent / "assets",
+                ]
+            for c in candidates:
+                if c.is_dir():
+                    return c
+            return None
+
+        def _auto_scan_game_flags(self) -> None:
+            assets = self._guess_assets_dir()
+            if not assets:
+                return
+            self._all_game_flags = scan_game_flags(assets)
+            self.game_flags_hdr.set(f"All Game Flags ({len(self._all_game_flags)})")
+            self._refresh_game_flags()
+
+        def _scan_game_flags_clicked(self) -> None:
+            assets = self._guess_assets_dir()
+            if not assets:
+                picked = filedialog.askdirectory(title="Select game assets/ folder")
+                if not picked:
+                    return
+                assets = Path(picked)
+            self._all_game_flags = scan_game_flags(assets)
+            self.game_flags_hdr.set(f"All Game Flags ({len(self._all_game_flags)})")
+            self._refresh_game_flags()
+            self.status_var.set(f"Scanned {len(self._all_game_flags)} unique flags from {assets}.")
+
+        def _refresh_game_flags(self) -> None:
+            if not hasattr(self, "game_flag_list"):
+                return
+            self.game_flag_list.delete(0, "end")
+            q = self.game_flag_filter_var.get().strip().lower()
+            self._filtered_game_flags = [f for f in self._all_game_flags if not q or q in f]
+            for f in self._filtered_game_flags[:500]:
+                self.game_flag_list.insert("end", f)
+
+        def _add_selected_game_flag(self) -> None:
+            if not self.sv:
+                return
+            sel = self.game_flag_list.curselection()
+            if not sel:
+                return
+            name = self._filtered_game_flags[sel[0]]
+            if name not in self.sv.flags:
+                self.sv.flags.append(name)
+                self._refresh_flags()
+                self.status_var.set(f"Set flag '{name}'.")
+            else:
+                self.status_var.set(f"Flag '{name}' is already in save.")
+
+        def _check_broken_flags(self) -> None:
+            if not self.sv:
+                return
+            if not self._all_game_flags:
+                self._auto_scan_game_flags()
+            known = set(self._all_game_flags)
+            missing, unknown = find_broken_flags(self.sv.flags, known)
+            if not missing and not unknown:
+                messagebox.showinfo("Flag Check", "No broken or out-of-order mission flags found!")
+                return
+
+            lines: list[str] = []
+            if missing:
+                lines.append("Missing prerequisite flags:")
+                for cur, need in missing[:30]:
+                    lines.append(f"  • '{cur}' is set without '{need}'")
+            if unknown:
+                if lines:
+                    lines.append("")
+                lines.append("Flags not found in game assets:")
+                for u in unknown[:30]:
+                    lines.append(f"  • {u}")
+
+            if missing:
+                msg = "\n".join(lines) + "\n\nAdd the missing prerequisite flags now?"
+                if messagebox.askyesno("Broken / Out-of-Order Flags", msg):
+                    added = 0
+                    for _cur, need in missing:
+                        if need not in self.sv.flags:
+                            self.sv.flags.append(need)
+                            added += 1
+                    self._refresh_flags()
+                    self.status_var.set(f"Added {added} missing prerequisite flag(s).")
+            else:
+                messagebox.showinfo("Flag Check", "\n".join(lines))
 
         def _save_to(self, target: Path) -> None:
             if not self.sv:
