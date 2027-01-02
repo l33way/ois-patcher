@@ -4225,10 +4225,14 @@ def fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor):
 # afterwards).
 #
 # Hook 0x00508181 (14 bytes) to replay the log call, then:
-#   1) set ai->target = attacker and ai->aggroTimer = 120.0f on the target
-#      (same as the Pirate branch at 0x005080fa), and
-#   2) call GameLogic::reportBelligerent(attacker->rego, 1) (0x004a8b50) so
-#      authorities mark the hacker as a belligerent.
+#   1) Deduplicate on ai->target == attacker so a single failed hack never
+#      spams multiple PIRACY FINE emails.
+#   2) Check attacker->isIFFOn() (BYTE PTR [[edi+0x40]+0x34]):
+#      - IFF ON:  set ai->target = attacker, ai->aggroTimer = 120.0f, log a
+#                 warning message to the player, and call
+#                 GameLogic::reportBelligerent(attacker->rego, 1) once.
+#      - IFF OFF: do NOT report or fine the player (authorities don't know
+#                 who you are yet); log a warning that the vessel is alerted.
 # ============================================================
 
 
@@ -4246,6 +4250,10 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
         FIXES_SKIPPED.append(label)
         return cave_cursor
 
+    # Embed our two short comms warning strings right after the stub (PIC via call/pop or fixed ptch_va).
+    msg_iff_on = b"WARNING: Cease hacking immediately! Reported to authorities.\x00"
+    msg_iff_off = b"Vessel alerted to hack attempt! (IFF off: identity unknown)\x00"
+
     stub_va = ptch_va + cave_cursor
     s = bytearray()
     # Replay: push [edi+0x224]; call 0x529010; add esp, 0x0c
@@ -4258,11 +4266,34 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
 
     # mov eax, [ebx+0x44]; test eax, eax; je .skip
     s += bytes.fromhex("8b434485c0")
-    je_skip = len(s)
+    je_skip_1 = len(s)
     s += b"\x74\x00"
 
+    # Deduplicate: cmp [eax+0x40], edi; je .skip  (already aggroed / reported this vessel)
+    s += bytes.fromhex("397840")
+    je_skip_2 = len(s)
+    s += b"\x74\x00"
+
+    # Check attacker IFF: mov ecx, [edi+0x40]; test ecx, ecx; je .iff_off; cmp byte ptr [ecx+0x34], 0; je .iff_off
+    s += bytes.fromhex("8b4f4085c9")
+    je_iff_off_1 = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("80793400")
+    je_iff_off_2 = len(s)
+    s += b"\x74\x00"
+
+    # --- IFF ON path ---
     # mov [eax+0x40], edi; mov [eax+0x44], 120.0f
     s += bytes.fromhex("897840c740440000f042")
+
+    # Queue warning message (PIC): call $+5; pop edx; add edx, delta; push edx; push 3; push [edi+0x224]; call LOG_FN; add esp, 0x0c
+    s += bytes.fromhex("e800000000")      # call .next1
+    pic_on_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_msg_on = len(s) - 4
+    s += bytes.fromhex("526a03ffb724020000")
+    s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83c40c")
 
     # GameLogic::getInstance()->reportBelligerent(attacker->rego, 1)
     s += bytes.fromhex("83ec18")          # sub esp, 0x18
@@ -4274,14 +4305,39 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     s += b"\xE8" + struct.pack("<i", GET_GAMELOGIC_FN - (stub_va + len(s) + 5))
     s += bytes.fromhex("8bc8")            # mov ecx, eax
     s += b"\xE8" + struct.pack("<i", REPORT_BELLIGERENT_FN - (stub_va + len(s) + 5))
+    jmp_skip = len(s)
+    s += b"\xEB\x00"
+
+    # --- IFF OFF path ---
+    iff_off_pos = len(s)
+    s[je_iff_off_1 + 1] = iff_off_pos - (je_iff_off_1 + 2)
+    s[je_iff_off_2 + 1] = iff_off_pos - (je_iff_off_2 + 2)
+    # Do NOT report, fine, or lock target (authorities have to find you).
+    s += bytes.fromhex("e800000000")      # call .next2
+    pic_off_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_msg_off = len(s) - 4
+    s += bytes.fromhex("526a03ffb724020000")
+    s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83c40c")
 
     skip_pos = len(s)
-    s[je_skip + 1] = skip_pos - (je_skip + 2)
+    s[je_skip_1 + 1] = skip_pos - (je_skip_1 + 2)
+    s[je_skip_2 + 1] = skip_pos - (je_skip_2 + 2)
+    s[jmp_skip + 1] = skip_pos - (jmp_skip + 2)
 
     s += bytes.fromhex("5a5958")  # pop edx; pop ecx; pop eax
     s += b"\xE9" + struct.pack("<i", RESUME - (stub_va + len(s) + 5))
 
-    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    # Append strings right after code (aligned to 4 bytes)
+    code_pad = b"\x90" * (-len(s) % 4)
+    msg_on_off = len(s) + len(code_pad)
+    msg_off_off = msg_on_off + len(msg_iff_on)
+    struct.pack_into("<i", s, fix_msg_on, msg_on_off - pic_on_base)
+    struct.pack_into("<i", s, fix_msg_off, msg_off_off - pic_off_base)
+
+    raw = bytes(s) + code_pad + msg_iff_on + msg_iff_off
+    blob = raw + b"\x90" * (-len(raw) % 4)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
 
     off = _checked_offset(pe, SITE)
