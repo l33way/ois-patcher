@@ -156,27 +156,51 @@ def fetch_fitting_lab_data(timeout: float = 10.0) -> dict[str, Any]:
 
 
 def build_lab_lookups(lab: dict[str, Any]) -> tuple[dict[str, str], dict[int, str], list[tuple[str, str]]]:
-    """Return (mod_names, comp_names, hull_choices) from ois-fitting-lab data.json."""
+    """Return (mod_names, comp_names, hull_choices) from ois-fitting-lab data.json.
+
+    Handles the actual list-based schema for mods/ships and tuple-based schema
+    for comps (plus dict fallbacks).
+    """
     mod_names: dict[str, str] = {}
     comp_names: dict[int, str] = {}
     hull_choices: list[tuple[str, str]] = list(STARTER_HULLS)
     seen_hulls = {h[0] for h in hull_choices}
 
-    for mid, info in (lab.get("mods") or {}).items():
-        if isinstance(info, dict):
-            mod_names[mid] = f"{info.get('name', mid)} ({info.get('t', '?')})"
-    for cid_str, info in (lab.get("comps") or {}).items():
-        try:
-            cid = int(cid_str)
-        except ValueError:
-            continue
-        if isinstance(info, dict):
-            mfr = info.get("mfr", "")
-            comp_names[cid] = f"{info.get('name', cid_str)}" + (f" [{mfr}]" if mfr else "")
-    for hid, info in (lab.get("ships") or {}).items():
-        if isinstance(info, dict) and hid not in seen_hulls:
-            hull_choices.append((hid, info.get("name", hid)))
-            seen_hulls.add(hid)
+    raw_mods = lab.get("mods") or []
+    mod_iter = raw_mods if isinstance(raw_mods, list) else [
+        dict(v, id=k) if isinstance(v, dict) else {} for k, v in raw_mods.items()
+    ]
+    for info in mod_iter:
+        if isinstance(info, dict) and info.get("id"):
+            mid = str(info["id"]).lower()
+            mfr = f" [{info['mfr']}]" if info.get("mfr") else ""
+            tp = f" ({info.get('t', '?')})" if info.get("t") else ""
+            mod_names[mid] = f"{info.get('name', mid)}{mfr}{tp}"
+
+    raw_comps = lab.get("comps") or {}
+    if isinstance(raw_comps, dict):
+        for cid_str, info in raw_comps.items():
+            try:
+                cid = int(cid_str)
+            except ValueError:
+                continue
+            if isinstance(info, list) and len(info) >= 3:
+                comp_names[cid] = f"{info[0]} [{info[2]}] ({info[1]})"
+            elif isinstance(info, dict):
+                mfr = info.get("mfr", "")
+                comp_names[cid] = f"{info.get('name', cid_str)}" + (f" [{mfr}]" if mfr else "")
+
+    raw_ships = lab.get("ships") or []
+    ship_iter = raw_ships if isinstance(raw_ships, list) else [
+        dict(v, id=k) if isinstance(v, dict) else {} for k, v in raw_ships.items()
+    ]
+    for info in ship_iter:
+        if isinstance(info, dict) and info.get("id"):
+            hid = str(info["id"])
+            if hid not in seen_hulls:
+                hull_choices.append((hid, info.get("name", hid)))
+                seen_hulls.add(hid)
+
     return mod_names, comp_names, hull_choices
 
 
@@ -484,6 +508,8 @@ def parse_save(data: bytes) -> SaveData:
         typ = r.u8()
         val = r.u32() if typ == 0 else r.cstr()
         if tag == -9999:
+            if not isinstance(val, int):
+                raise ValueError("Save header terminator value must be an integer.")
             end_header_val = val
             break
         meta.append((tag, typ, val))
