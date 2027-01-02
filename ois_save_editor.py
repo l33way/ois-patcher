@@ -655,9 +655,17 @@ def write_save(sv: SaveData) -> bytes:
 # ---------------------------------------------------------------------------
 
 def default_save_dir() -> Path:
-    docs = Path.home() / "Documents" / "Objects in Space" / "saves"
-    if docs.is_dir():
-        return docs
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here.parent / "ObjectsInSpace" / "saves",
+        Path.home() / ".local" / "share" / "Steam" / "steamapps" / "common" / "Objects in Space" / "ObjectsInSpace" / "saves",
+        Path.home() / ".steam" / "steam" / "steamapps" / "common" / "Objects in Space" / "ObjectsInSpace" / "saves",
+        Path(r"C:\Program Files (x86)\Steam\steamapps\common\Objects in Space\ObjectsInSpace\saves"),
+        Path.home() / "Documents" / "Objects in Space" / "saves",
+    ]
+    for c in candidates:
+        if c.is_dir():
+            return c
     return Path.home()
 
 
