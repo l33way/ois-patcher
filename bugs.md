@@ -28,6 +28,8 @@ confirmed them in a live game yet.
 | Enter on an empty News list showed `Invalid article number: 747614849` | Out-of-range read | Range checked | 0.4.0 |
 | "Escort: Make a Break" co-op scenario would not load | A one-character typo in an include | Corrected | 0.1.0 |
 | "Quit to Menu" or "Quit to OS" froze or did nothing when you were a LAN client | The client was never disconnected | Disconnects first | 0.3.6 |
+| Crash in `enceladus_power` room when rebuilding console top bars | `RoomObject::resetTopBars` dereferenced a null tab screen pointer | Added null-screen guard | 0.4.3 |
+| Game failed to launch with FMOD 2.02+ DLLs (`OIS-Update` 1.3+) | `FMOD_System_Create` expected the older FMOD 1.x header version | Added runtime-detecting FMOD 2.02+ headerversion shim | 0.4.3 |
 
 ## Autopilot and flight
 
@@ -39,6 +41,12 @@ confirmed them in a live game yet.
 | Autopilot kept burning forever at the last second of an approach and never docked (for example GX Delta at 100%) | The "overshot" branch ended the autopilot without switching the drive off | It now hands over to All Stop; "stopped" now means 0.3 Gm/s or less | 0.4.2 |
 | Full Stop while docked let you fly away without paying fees or closing the airlock | It cleared the docking state | The docking state is left alone | 0.3.5 |
 | Some NPC ships turned up with IFF off and reactors off ("Unknown" in red), such as the SS Jolly Rancher | A flag was never cleared and held leftover memory | Cleared in the constructor | 0.4.1 |
+| Unidentified (`?`) contacts on the Nav Map leaked whether they were real ships vs sensor ghosts via `RCTR:` | Nav Map checked `entry->realObject != nullptr` instead of sensor state | Masks `RCTR:` as `unknown` while unidentified unless sensors detect reactor activity | 0.4.3 |
+| Sensor ghosts always spawned right on top of the player (`43–115 Gm`) | Spawn distance was hardcoded to `8d10 + 35` | Scaled to the player's sensor range | 0.4.3 |
+| Hacking a non-pirate ship (Authority or law-abiding Trader) and getting caught had no consequences | `onHackDetected` only aggroed Pirates and reckless smugglers | Target now aggros (`120 s`) and calls `GameLogic::reportBelligerent` to alert authorities | 0.4.3 |
+| In-game calendar skipped `10/31` (jumping straight from `10/30` to `11/01`) and defaulted cargo contracts | Both client and server month-day tables alternated `31/30` through December | Fixed Aug–Dec to `31/30/31/30/31` (client and server) | 0.4.3 |
+| Deactivating EMCON left IFF turned off | `doActiveEMCONMode` cleared IFF without saving its prior state | Saves and restores IFF state | 0.4.3 |
+| Docking re-enabled disconnected or open modules in Engineering | `Ship::setDocked` always ran its EMCON-restore loop | Only restores when exiting EMCON, and skips open/unbolted modules (client and server) | 0.4.3 |
 
 ## Weapons and defence
 
@@ -105,6 +113,7 @@ confirmed them in a live game yet.
 | Console Weapons and Cargo tabs ignored helm damage on three ships | Missing `linkto=helm` | Added | 0.4.0 |
 | Enceladus airlock door buttons did not line up with their plates | Colliders 1-2 units off | Moved | 0.3.8 |
 | Enceladus Dock Con "Undock" button was 30 px left | `x=128` | `x=158` | 0.3.8 |
+| Module boot screens finished booting before displaying all startup text lines | Progress % divided by unmodified `boottime` instead of effective boot time | Scales line speed to match effective boot time | 0.4.3 |
 
 ## Data and text
 
@@ -116,6 +125,13 @@ confirmed them in a live game yet.
 | GRA 5 grappling arm missing 8 of 10 components in some conditions | Short `configuration=` arrays | Completed | 0.3.3 |
 | Six LADAR modules showed every component one slot off | A stray leading value in `configuration=` | Removed | 0.3.3 |
 | About 450 spelling and grammar mistakes in about 320 text files; a broken `$amonut` reward token; dialogue flags that could never advance | Typos | Corrected (news and info files in place, with backups) | 0.4.0 |
+| Capability Milton / Naivid Aziz crashed when buying the dodgy Mag Node and sent duplicate timeout emails | Referenced nonexistent component `94` instead of `92`, duplicated timeout email without turn-in guard | Repointed `94` → `92`, removed duplicate email, added `req=!cpb_capabilitymiltonemail3` | 0.4.3 |
+| Heather Price sent the "didn't show up" email after you declined via email | Missing guard on timeout email | Added `req=!svo_declinedheather` | 0.4.3 |
+| Yasmin Cheng sent the disabled-only email if `VH-784` was destroyed undetected | Missing guard on email | Added `req=!has_destroyed_vh-784` | 0.4.3 |
+| Amos Klein / Rachelle Chevaillier left the Capricorn delivery task stuck and gave a misspelled license | Missing completion guard and `givelicense=pryamid` typo | Added `req=!scc_rachellechevailierconv1done` and fixed to `pyramidlogistics` | 0.4.3 |
+| Hillary Temkin / `SS Platypus` kept spawning and attacking in Tega if you jumped straight to Leo | `dup_shipdespawn` was only set after meeting Bram Harper in Tega, never on the paramedic endings | Honors `dup_shipdespawn` and both paramedic endings, and sets `dup_shipdespawn` when either ending completes | 0.4.3 |
+| `SS Queen Anne's Revenge` respawned in Cansa after being destroyed | Missing destruction check | Added `req=!has_destroyed_xc-772` | 0.4.3 |
+| Power-supplying modules could roll `lowpoweruse`; inconsistent `boost`/component configs; 70 modules lacked purchase emails | Data omissions and typos | Removed `lowpoweruse` from power modules, standardized configs (`modules_navcom`, `modules_jumpdrive`, `modules_pds`, `modules_cms`, `modules_generators`, `modules_ladar`), added 70 missing purchase emails | 0.4.3 |
 
 ## Sensor rating cut-offs (a 0.4.2 change)
 

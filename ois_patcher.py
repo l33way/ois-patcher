@@ -4143,6 +4143,84 @@ def fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor):
 
 
 # ============================================================
+# Fix: Report detected hack attempts to authorities & aggro the target.
+#
+# In onHackDetected (0x00508080), only Pirates (role == 2) and reckless
+# smugglers (role == 1 with contraband) react to a detected hack.  Every other
+# ship -- including Authorities and law-abiding Traders -- falls through to
+# 0x00508181, logs "Hack detected by vessel, attempt cancelled", and does
+# nothing (often telling the player "Scans are clean. Travel safely!" right
+# afterwards).
+#
+# Hook 0x00508181 (14 bytes) to replay the log call, then:
+#   1) set ai->target = attacker and ai->aggroTimer = 120.0f on the target
+#      (same as the Pirate branch at 0x005080fa), and
+#   2) call GameLogic::reportBelligerent(attacker->rego, 1) (0x004a8b50) so
+#      authorities mark the hacker as a belligerent.
+# ============================================================
+
+
+def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Detected hack reports attacker to authorities & aggros target"
+    SITE = 0x00508181
+    RESUME = 0x0050818F
+    LOG_FN = 0x00529010
+    STR_COPY_FN = 0x00402720
+    GET_GAMELOGIC_FN = 0x004125A0
+    REPORT_BELLIGERENT_FN = 0x004A8B50
+    EXPECT = bytes.fromhex("ffb724020000e8840e020083c40c")
+
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    # Replay: push [edi+0x224]; call 0x529010; add esp, 0x0c
+    s += bytes.fromhex("ffb724020000")
+    s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83c40c")
+
+    # Preserve caller-saved registers
+    s += bytes.fromhex("505152")  # push eax; push ecx; push edx
+
+    # mov eax, [ebx+0x44]; test eax, eax; je .skip
+    s += bytes.fromhex("8b434485c0")
+    je_skip = len(s)
+    s += b"\x74\x00"
+
+    # mov [eax+0x40], edi; mov [eax+0x44], 120.0f
+    s += bytes.fromhex("897840c740440000f042")
+
+    # GameLogic::getInstance()->reportBelligerent(attacker->rego, 1)
+    s += bytes.fromhex("83ec18")          # sub esp, 0x18
+    s += bytes.fromhex("8bcc")            # mov ecx, esp
+    s += bytes.fromhex("8d8738020000")    # lea eax, [edi+0x238]
+    s += b"\x50"                          # push eax
+    s += b"\xE8" + struct.pack("<i", STR_COPY_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("6a01")            # push 1
+    s += b"\xE8" + struct.pack("<i", GET_GAMELOGIC_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8bc8")            # mov ecx, eax
+    s += b"\xE8" + struct.pack("<i", REPORT_BELLIGERENT_FN - (stub_va + len(s) + 5))
+
+    skip_pos = len(s)
+    s[je_skip + 1] = skip_pos - (je_skip + 2)
+
+    s += bytes.fromhex("5a5958")  # pop edx; pop ecx; pop eax
+    s += b"\xE9" + struct.pack("<i", RESUME - (stub_va + len(s) + 5))
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
 # Fix: Aug-Dec month lengths in the calendar table (10/30 -> 11/01 bug).
 #
 # Both ois.exe (0x5e00e4) and ois_server.exe (0x5de00c) ship with:
@@ -5902,6 +5980,7 @@ def main():
     cave_cursor = fix_navmap_rctr_unknown_for_unidentified(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor)
     fix_month_days_table(data, pe, server=False)
 
     # --- PLUGIN HOOK ---
