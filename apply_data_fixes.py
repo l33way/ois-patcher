@@ -680,6 +680,66 @@ FIXES = {
          "#Sturdiness\n"
          "configuration=defence,60,73,23,53,53,23,53,53,23,23\n"),
     ],
+
+    # Capability Milton / Naivid Aziz (Steam discussion reports):
+    # Component id=94 does not exist in components.txt (only 92=Ventarii V/MN-1 and
+    # 93=Elander EMN-5 exist).  Buying the dodgy Mag Node from Naivid Aziz crashed the
+    # game because of addcomponent=94.  Point all 94 checks/adds/removes to 92.
+    "cpb_naividaziz.txt": [
+        (2, "addcomponent=94", "addcomponent=92"),
+    ],
+    "cpb_capabilitymilton2.txt": [
+        (4, "hascomponent=94", "hascomponent=92"),
+        (3, "hascomponent!=94", "hascomponent!=92"),
+        (2, "removecomponent=94", "removecomponent=92"),
+    ],
+    "cpb_capabilitymilton3.txt": [
+        (4, "hascomponent=94", "hascomponent=92"),
+        (3, "hascomponent!=94", "hascomponent!=92"),
+        (2, "removecomponent=94", "removecomponent=92"),
+    ],
+    # Duplicate timeout email + missing guard so turning in the Mag Node suppresses
+    # the "I'm not angry I'm just disappointed" email.
+    "cpb_capabilitymiltonemail1.txt": [
+        (1, "begin email\nfrom=Capability Milton\nsubject=Elander Mag Node\n"
+            "body=Hi Captain,^^If you're still looking for that Elander Mag Node, don't worry about it. The Regalia couldn't leave port so as it turns out that diplomatic mission is gonna be handled using public ferries.^^I'm not angry I'm just disappointed, it's not you it's me and all that jazz...^^CM\n"
+            "req=cpb_capabilitymiltontimeup\nreq=cpb_capabilitymiltonconv2\nend email\n\n"
+            "begin email\nfrom=Capability Milton\nsubject=Elander Mag Node\n"
+            "body=Hi Captain,^^If you're still looking for that Elander Mag Node, don't worry about it. The Regalia couldn't leave port so as it turns out that diplomatic mission is gonna be handled using public ferries.^^I'm not angry I'm just disappointed, it's not you it's me and all that jazz...^^CM\n"
+            "req=cpb_capabilitymiltontimeup\nreq=cpb_capabilitymiltonconv2\nend email",
+            "begin email\nfrom=Capability Milton\nsubject=Elander Mag Node\n"
+            "body=Hi Captain,^^If you're still looking for that Elander Mag Node, don't worry about it. The Regalia couldn't leave port so as it turns out that diplomatic mission is gonna be handled using public ferries.^^I'm not angry I'm just disappointed, it's not you it's me and all that jazz...^^CM\n"
+            "req=cpb_capabilitymiltontimeup\nreq=cpb_capabilitymiltonconv2\nreq=!cpb_capabilitymiltonemail3\nend email"),
+    ],
+    # Heather Price: declining via email should suppress the "didn't show up" timeout email.
+    "svo_heatherpriceemail1.txt": [
+        (1, "req=svo_heathertimeout\nreq=!svo_heatherpriceconv1done\nend email",
+            "req=svo_heathertimeout\nreq=!svo_heatherpriceconv1done\nreq=!svo_declinedheather\nend email"),
+    ],
+    # Yasmin Cheng: don't send the "disabled & spotted" failure email if VH-784 was
+    # destroyed undetected.
+    "smj_yasminchengemail2.txt": [
+        (1, "req=has_disabled_vh-784\nreq=!smj_detected\nend email",
+            "req=has_disabled_vh-784\nreq=!has_destroyed_vh-784\nreq=!smj_detected\nend email"),
+    ],
+    # Amos Klein / Rachelle Chevaillier: clear "Take Metals to Capricorn Industrial"
+    # after delivering to Rachelle, and fix misspelled Pyramid Logistics license ID.
+    "scc_notes.txt": [
+        (1, "req=scc_unknownshipconv1\nreq=!scc_deliverytimeout\nreq=!scc_readmariskahowarthemail1\nend storynote",
+            "req=scc_unknownshipconv1\nreq=!scc_deliverytimeout\nreq=!scc_readmariskahowarthemail1\nreq=!scc_rachellechevailierconv1done\nend storynote"),
+    ],
+    "scc_rachellechevailier.txt": [
+        (1, "givelicense=pryamid", "givelicense=pyramidlogistics"),
+    ],
+    # Hillary Temkin / SS Platypus: respect dup_shipdespawn so Bram Harper stops
+    # respawning and attacking every time you enter Tega.
+    "dup_ships.txt": [
+        (1, "req=dup_shipspawn\n", "req=dup_shipspawn\nreq=!dup_shipdespawn\n"),
+    ],
+    # Queen Anne's Revenge: don't respawn in Cansa after being destroyed.
+    "wsc_ships.txt": [
+        (1, "req=!wsc_timeup\n", "req=!wsc_timeup\n    req=!has_destroyed_xc-772\n"),
+    ],
 }
 
 

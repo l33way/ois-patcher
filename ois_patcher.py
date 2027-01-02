@@ -3871,11 +3871,14 @@ def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
     INIT_SITE = 0x0053DB95        # mov edi,[esi+0x394]; xor ecx,ecx
     CHG_SITE = 0x0053DC0D         # cmp al,[ebx+ecx+0x4]; je +4; mov [ebx+ecx+0x4],al
     CHK_SITE = 0x0053DC4C         # cmp byte [edi+eax*8+0x4],0; jne 0x53dcc6
+    NULL_SITE = 0x0053D3D0        # mov eax,[esi]; mov edi,[eax+0x17c] (null-deref if tab screen is NULL)
+    NULL_SKIP = 0x0053D493
     DONE_TARGET = 0x0053DCC6
     RESET_TOPBARS = 0x0053D390
     if (verify_site(data, pe, INIT_SITE, bytes.fromhex("8BBE9403000033C9"), f"{label} (init)") is None
             or verify_site(data, pe, CHG_SITE, bytes.fromhex("3A440B04740488440B04"), f"{label} (change)") is None
-            or verify_site(data, pe, CHK_SITE, bytes.fromhex("807CC704007573"), f"{label} (check)") is None):
+            or verify_site(data, pe, CHK_SITE, bytes.fromhex("807CC704007573"), f"{label} (check)") is None
+            or verify_site(data, pe, NULL_SITE, bytes.fromhex("8B068BB87C010000"), f"{label} (null guard)") is None):
         FIXES_SKIPPED.append(label)
         return cave_cursor
 
@@ -3898,7 +3901,13 @@ def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
     chk_stub += b"\xE8" + struct.pack("<i", RESET_TOPBARS - (chk_va + len(chk_stub) + 5))
     chk_stub += b"\xE9" + struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 5))
 
-    blob = init_stub + chg_stub + chk_stub
+    null_va = chk_va + len(chk_stub)
+    null_stub = bytearray(bytes.fromhex("8B0685C00F84"))
+    null_stub += struct.pack("<i", NULL_SKIP - (null_va + len(null_stub) + 4))
+    null_stub += bytes.fromhex("8BB87C010000")
+    null_stub += b"\xE9" + struct.pack("<i", (NULL_SITE + 8) - (null_va + len(null_stub) + 5))
+
+    blob = init_stub + chg_stub + chk_stub + null_stub
     blob += b"\x90" * (-len(blob) % 4)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
 
@@ -3908,6 +3917,8 @@ def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
     data[off_chg:off_chg + 10] = b"\xE9" + struct.pack("<i", chg_va - (CHG_SITE + 5)) + b"\x90" * 5
     off_chk = _checked_offset(pe, CHK_SITE)
     data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", chk_va - (CHK_SITE + 5)) + b"\x90\x90"
+    off_null = _checked_offset(pe, NULL_SITE)
+    data[off_null:off_null + 8] = b"\xE9" + struct.pack("<i", null_va - (NULL_SITE + 5)) + b"\x90\x90\x90"
 
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
