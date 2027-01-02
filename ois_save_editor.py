@@ -1,0 +1,938 @@
+#!/usr/bin/env python3
+"""Objects in Space Save Editor (version 12 / 1.0.x objectsNN.sav).
+
+Features:
+- Lossless binary parser & writer (preserves the trailing world/NPC/contract bytes
+  untouched and writes a `.bak` backup before overwriting).
+- Edit pilot name, ship name, hull class (Remora / Ceres / Enceladus or any hull
+  in ois-fitting-lab), credits, in-game date, docked station, difficulty, sector,
+  and hull damage (with one-click Repair All).
+- Edit installed modules and their 20 component (part) slots & health %, using
+  names/metadata from Voidless7125/ois-fitting-lab (live cache or local data.json).
+- Inspect, search, add, and remove save flags (with quick filters for modules,
+  components, contracts/missions, and hacking/belligerent flags).
+- One-click launch of https://Voidless7125.github.io/ois-fitting-lab/.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import struct
+import threading
+import urllib.request
+import webbrowser
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+SAVE_MAGIC = 0x5F6AE9
+SAVE_VERSION = 12
+
+FITTING_LAB_URL = "https://Voidless7125.github.io/ois-fitting-lab/"
+FITTING_LAB_DATA_URL = (
+    "https://raw.githubusercontent.com/Voidless7125/ois-fitting-lab/main/data/data.json"
+)
+
+STARTER_HULLS = [
+    ("remora", "Utopia Engineering Remora UTL"),
+    ("ceres", "Ceres MkIII FRT"),
+    ("enceladus", "Enceladus-class CRV"),
+]
+
+HULL_SECTION_NAMES = ["Bow", "Stern", "Port", "Starboard", "Primary"]
+
+
+# ---------------------------------------------------------------------------
+# Fitting Lab data integration
+# ---------------------------------------------------------------------------
+
+def fitting_lab_cache_path() -> Path:
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "ois-patcher" / "ois_fitting_lab_data.json"
+
+
+def load_fitting_lab_data(local_candidates: list[Path] | None = None) -> dict[str, Any]:
+    """Load ois-fitting-lab data.json from local paths or cached download."""
+    candidates = list(local_candidates or [])
+    here = Path(__file__).resolve().parent
+    candidates += [
+        here / "ois-fitting-lab" / "data" / "data.json",
+        here.parent / "ois-fitting-lab" / "data" / "data.json",
+        fitting_lab_cache_path(),
+    ]
+    for path in candidates:
+        if path.is_file():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return {}
+
+
+def fetch_fitting_lab_data(timeout: float = 10.0) -> dict[str, Any]:
+    """Download data.json from Voidless7125/ois-fitting-lab and cache it locally."""
+    req = urllib.request.Request(
+        FITTING_LAB_DATA_URL,
+        headers={"User-Agent": "ois-patcher-save-editor"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8")
+    data = json.loads(raw)
+    cache = fitting_lab_cache_path()
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(raw, encoding="utf-8")
+    return data
+
+
+def build_lab_lookups(lab: dict[str, Any]) -> tuple[dict[str, str], dict[int, str], list[tuple[str, str]]]:
+    """Return (mod_names, comp_names, hull_choices) from ois-fitting-lab data.json."""
+    mod_names: dict[str, str] = {}
+    comp_names: dict[int, str] = {}
+    hull_choices: list[tuple[str, str]] = list(STARTER_HULLS)
+    seen_hulls = {h[0] for h in hull_choices}
+
+    for mid, info in (lab.get("mods") or {}).items():
+        if isinstance(info, dict):
+            mod_names[mid] = f"{info.get('name', mid)} ({info.get('t', '?')})"
+    for cid_str, info in (lab.get("comps") or {}).items():
+        try:
+            cid = int(cid_str)
+        except ValueError:
+            continue
+        if isinstance(info, dict):
+            mfr = info.get("mfr", "")
+            comp_names[cid] = f"{info.get('name', cid_str)}" + (f" [{mfr}]" if mfr else "")
+    for hid, info in (lab.get("ships") or {}).items():
+        if isinstance(info, dict) and hid not in seen_hulls:
+            hull_choices.append((hid, info.get("name", hid)))
+            seen_hulls.add(hid)
+    return mod_names, comp_names, hull_choices
+
+
+# ---------------------------------------------------------------------------
+# Binary save parser & lossless writer (version 12 / 1.0.x)
+# ---------------------------------------------------------------------------
+
+class _Reader:
+    def __init__(self, buf: bytes) -> None:
+        self.buf = buf
+        self.pos = 0
+
+    def _need(self, n: int) -> None:
+        if self.pos + n > len(self.buf):
+            raise ValueError(f"Save file ended early at offset {self.pos} (needed {n} bytes).")
+
+    def u8(self) -> int:
+        self._need(1)
+        v = self.buf[self.pos]
+        self.pos += 1
+        return v
+
+    def u32(self) -> int:
+        self._need(4)
+        v = struct.unpack_from("<I", self.buf, self.pos)[0]
+        self.pos += 4
+        return v
+
+    def i32(self) -> int:
+        self._need(4)
+        v = struct.unpack_from("<i", self.buf, self.pos)[0]
+        self.pos += 4
+        return v
+
+    def f32(self) -> float:
+        self._need(4)
+        v = struct.unpack_from("<f", self.buf, self.pos)[0]
+        self.pos += 4
+        return v
+
+    def f64(self) -> float:
+        self._need(8)
+        v = struct.unpack_from("<d", self.buf, self.pos)[0]
+        self.pos += 8
+        return v
+
+    def raw(self, n: int) -> bytes:
+        self._need(n)
+        b = self.buf[self.pos:self.pos + n]
+        self.pos += n
+        return b
+
+    def cstr(self) -> str:
+        n = self.u32()
+        if n > 65536:
+            raise ValueError(f"Unexpected string length {n} at offset {self.pos - 4}.")
+        return self.raw(n).decode("utf-8", errors="replace")
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.parts: list[bytes] = []
+
+    def u8(self, v: int) -> None:
+        self.parts.append(bytes([v & 0xFF]))
+
+    def u32(self, v: int) -> None:
+        self.parts.append(struct.pack("<I", v & 0xFFFFFFFF))
+
+    def i32(self, v: int) -> None:
+        self.parts.append(struct.pack("<i", v))
+
+    def f32(self, v: float) -> None:
+        self.parts.append(struct.pack("<f", float(v)))
+
+    def f64(self, v: float) -> None:
+        self.parts.append(struct.pack("<d", float(v)))
+
+    def raw(self, b: bytes) -> None:
+        self.parts.append(b)
+
+    def cstr(self, s: str) -> None:
+        b = s.encode("utf-8", errors="replace")
+        self.u32(len(b))
+        self.raw(b)
+
+    def finish(self) -> bytes:
+        return b"".join(self.parts)
+
+
+@dataclass
+class ModuleState:
+    mod_id: str
+    comps: list[list[Any]]  # 20 x [comp_id (int, -1=empty), health (float)]
+    addons_raw: bytes       # 160 bytes preserved verbatim
+    on: int
+    count: int
+    unk_i32_1: int
+    unk_u8_1: int
+    unk_u8_2: int
+    setting: int
+    tail_4: bytes
+
+
+@dataclass
+class SaveData:
+    version: int
+    game: str
+    title: str
+    meta: list[tuple[int, int, Any]]  # [(tag, type(0=u32,1=str), val), ...]
+    end_header_val: int
+    difficulty: int
+    post_diff_u32: int
+    post_diff_pad: bytes              # 3 bytes
+    flags: list[str]
+    classval: int
+    ship_strings: list[str]           # 5 strings: [hull_id, ship_name, rego, ?, ?]
+    ship_behav: int
+    ship_x: float
+    ship_y: float
+    ship_sector: int
+    ship_unk_u8: int
+    ship_unk_u32: int
+    ship_player: int
+    hull: list[list[Any]]             # [[index, damage_float], ...]
+    cargo_raw: list[tuple[str, int, int, int, int]] = field(default_factory=list)
+    modules: list[ModuleState] = field(default_factory=list)
+    tail: bytes = b""
+
+    def get_meta(self, tag: int, default: Any = None) -> Any:
+        for t, _typ, v in self.meta:
+            if t == tag:
+                return v
+        return default
+
+    def set_meta(self, tag: int, typ: int, val: Any) -> None:
+        for i, (t, _old_typ, _v) in enumerate(self.meta):
+            if t == tag:
+                self.meta[i] = (tag, typ, val)
+                return
+        self.meta.append((tag, typ, val))
+
+
+def parse_save(data: bytes) -> SaveData:
+    r = _Reader(data)
+    magic = r.u32()
+    if magic != SAVE_MAGIC:
+        raise ValueError(f"Not an Objects in Space save (magic {hex(magic)}, expected {hex(SAVE_MAGIC)}).")
+    version = r.u32()
+    if version != SAVE_VERSION:
+        raise ValueError(f"Save version {version} is unsupported (only version 12 / 1.0.x).")
+    game = r.cstr()
+    title = r.cstr()
+
+    meta: list[tuple[int, int, Any]] = []
+    end_header_val = 0
+    while True:
+        tag = r.i32()
+        typ = r.u8()
+        val = r.u32() if typ == 0 else r.cstr()
+        if tag == -9999:
+            end_header_val = val
+            break
+        meta.append((tag, typ, val))
+
+    difficulty = r.u32()
+    post_diff_u32 = r.u32()
+    post_diff_pad = r.raw(3)
+
+    nf = r.u32()
+    flags = [r.cstr() for _ in range(nf)]
+    classval = r.u32()
+    ship_strings = [r.cstr() for _ in range(5)]
+    ship_behav = r.u32()
+    ship_x = r.f64()
+    ship_y = r.f64()
+    ship_sector = r.u32()
+    ship_unk_u8 = r.u8()
+    ship_unk_u32 = r.u32()
+    ship_player = r.u8()
+
+    nh = r.u32()
+    hull = [[r.u32(), r.f32()] for _ in range(nh)]
+
+    nc = r.u32()
+    cargo = [(r.cstr(), r.u32(), r.u32(), r.u32(), r.u32()) for _ in range(nc)]
+
+    nm = r.u32()
+    modules: list[ModuleState] = []
+    for _ in range(nm):
+        mod_id = r.cstr()
+        comps: list[list[Any]] = []
+        for _ in range(20):
+            cid = r.u32()
+            hp = r.f32()
+            comps.append([-1 if cid == 0xFFFFFFFF else cid, hp])
+        addons_raw = r.raw(160)
+        on = r.u8()
+        count = r.i32()
+        unk_i32_1 = r.i32()
+        unk_u8_1 = r.u8()
+        unk_u8_2 = r.u8()
+        setting = r.i32()
+        tail_4 = r.raw(4)
+        modules.append(ModuleState(mod_id, comps, addons_raw, on, count, unk_i32_1, unk_u8_1, unk_u8_2, setting, tail_4))
+
+    tail = data[r.pos:]
+    return SaveData(
+        version=version,
+        game=game,
+        title=title,
+        meta=meta,
+        end_header_val=end_header_val,
+        difficulty=difficulty,
+        post_diff_u32=post_diff_u32,
+        post_diff_pad=post_diff_pad,
+        flags=flags,
+        classval=classval,
+        ship_strings=ship_strings,
+        ship_behav=ship_behav,
+        ship_x=ship_x,
+        ship_y=ship_y,
+        ship_sector=ship_sector,
+        ship_unk_u8=ship_unk_u8,
+        ship_unk_u32=ship_unk_u32,
+        ship_player=ship_player,
+        hull=hull,
+        cargo_raw=cargo,
+        modules=modules,
+        tail=tail,
+    )
+
+
+def write_save(sv: SaveData) -> bytes:
+    w = _Writer()
+    w.u32(SAVE_MAGIC)
+    w.u32(sv.version)
+    w.cstr(sv.game)
+    w.cstr(sv.title)
+    for tag, typ, val in sv.meta:
+        w.i32(tag)
+        w.u8(typ)
+        if typ == 0:
+            w.u32(int(val))
+        else:
+            w.cstr(str(val))
+    w.i32(-9999)
+    w.u8(0)
+    w.u32(sv.end_header_val)
+
+    w.u32(sv.difficulty)
+    w.u32(sv.post_diff_u32)
+    w.raw(sv.post_diff_pad)
+
+    w.u32(len(sv.flags))
+    for f in sv.flags:
+        w.cstr(f)
+
+    w.u32(sv.classval)
+    for s in sv.ship_strings:
+        w.cstr(s)
+    w.u32(sv.ship_behav)
+    w.f64(sv.ship_x)
+    w.f64(sv.ship_y)
+    w.u32(sv.ship_sector)
+    w.u8(sv.ship_unk_u8)
+    w.u32(sv.ship_unk_u32)
+    w.u8(sv.ship_player)
+
+    w.u32(len(sv.hull))
+    for idx, dmg in sv.hull:
+        w.u32(int(idx))
+        w.f32(float(dmg))
+
+    w.u32(len(sv.cargo_raw))
+    for cname, a, b, c, d in sv.cargo_raw:
+        w.cstr(cname)
+        w.u32(a)
+        w.u32(b)
+        w.u32(c)
+        w.u32(d)
+
+    w.u32(len(sv.modules))
+    for m in sv.modules:
+        w.cstr(m.mod_id)
+        for cid, hp in m.comps:
+            w.u32(0xFFFFFFFF if int(cid) < 0 else int(cid))
+            w.f32(float(hp))
+        w.raw(m.addons_raw)
+        w.u8(m.on)
+        w.i32(m.count)
+        w.i32(m.unk_i32_1)
+        w.u8(m.unk_u8_1)
+        w.u8(m.unk_u8_2)
+        w.i32(m.setting)
+        w.raw(m.tail_4)
+
+    w.raw(sv.tail)
+    return w.finish()
+
+
+# ---------------------------------------------------------------------------
+# Tkinter GUI
+# ---------------------------------------------------------------------------
+
+def default_save_dir() -> Path:
+    docs = Path.home() / "Documents" / "Objects in Space" / "saves"
+    if docs.is_dir():
+        return docs
+    return Path.home()
+
+
+def run_gui(initial_file: Path | None = None) -> int:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    BG = "#0f141b"
+    CARD = "#161d27"
+    BORDER = "#2a3544"
+    FG = "#e6edf3"
+    MUTED = "#8b98a8"
+    ACCENT = "#3fb6ff"
+
+    class SaveEditorApp:
+        def __init__(self, root: tk.Tk) -> None:
+            self.root = root
+            self.root.title("Objects in Space — Save Editor")
+            self.root.geometry("1040x700")
+            self.root.minsize(900, 600)
+            self.root.configure(bg=BG)
+
+            self.save_path: Path | None = None
+            self.sv: SaveData | None = None
+            self.lab: dict[str, Any] = load_fitting_lab_data()
+            self.mod_names, self.comp_names, self.hull_choices = build_lab_lookups(self.lab)
+            self._selected_mod_idx: int | None = None
+            self._slot_widgets: list[tuple[tk.StringVar, tk.StringVar]] = []
+            self._slot_combos: list[Any] = []
+            self._filtered_flags: list[str] = []
+
+            self._style()
+            self._build_ui()
+
+            if initial_file and initial_file.is_file():
+                self._load_path(initial_file)
+
+        def _style(self) -> None:
+            st = ttk.Style()
+            try:
+                st.theme_use("clam")
+            except tk.TclError:
+                pass
+            st.configure(".", background=BG, foreground=FG)
+            st.configure("TFrame", background=BG)
+            st.configure("Card.TFrame", background=CARD)
+            st.configure("TLabel", background=BG, foreground=FG)
+            st.configure("Card.TLabel", background=CARD, foreground=FG)
+            st.configure("Muted.TLabel", background=CARD, foreground=MUTED)
+            st.configure("Title.TLabel", background=BG, foreground=FG, font=("TkDefaultFont", 14, "bold"))
+            st.configure("Sec.TLabel", background=CARD, foreground=ACCENT, font=("TkDefaultFont", 10, "bold"))
+            st.configure("TNotebook", background=BG, borderwidth=0)
+            st.configure("TNotebook.Tab", background=CARD, foreground=MUTED, padding=(14, 6))
+            st.map("TNotebook.Tab", background=[("selected", ACCENT)], foreground=[("selected", "#000000")])
+            st.configure(
+                "TCombobox",
+                fieldbackground="#0d1117",
+                background="#1c2430",
+                foreground=FG,
+                arrowcolor=FG,
+                bordercolor=BORDER,
+                lightcolor=BORDER,
+                darkcolor=BORDER,
+            )
+            st.map(
+                "TCombobox",
+                fieldbackground=[("readonly", "#0d1117"), ("active", "#0d1117")],
+                foreground=[("readonly", FG), ("active", FG)],
+                selectbackground=[("readonly", ACCENT)],
+                selectforeground=[("readonly", "#000000")],
+            )
+            self.root.option_add("*TCombobox*Listbox.background", "#0d1117")
+            self.root.option_add("*TCombobox*Listbox.foreground", FG)
+            self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+            self.root.option_add("*TCombobox*Listbox.selectForeground", "#000000")
+
+        def _build_ui(self) -> None:
+            top = ttk.Frame(self.root, padding=(12, 10))
+            top.pack(fill="x")
+            ttk.Label(top, text="Save Editor", style="Title.TLabel").pack(side="left")
+            ttk.Button(top, text="Open Fitting Lab", command=lambda: webbrowser.open(FITTING_LAB_URL)).pack(side="right", padx=3)
+            ttk.Button(top, text="Sync Lab Data", command=self._sync_lab_data).pack(side="right", padx=3)
+            ttk.Button(top, text="Save As…", command=self._save_as).pack(side="right", padx=3)
+            ttk.Button(top, text="Save", command=self._save).pack(side="right", padx=3)
+            ttk.Button(top, text="Open Save…", command=self._open_dialog).pack(side="right", padx=3)
+            self.path_var = tk.StringVar(value="No save loaded")
+            ttk.Label(top, textvariable=self.path_var, foreground=MUTED).pack(side="left", padx=14)
+
+            nb = ttk.Notebook(self.root)
+            nb.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+
+            self.tab_general = ttk.Frame(nb, padding=10)
+            self.tab_modules = ttk.Frame(nb, padding=10)
+            self.tab_flags = ttk.Frame(nb, padding=10)
+            nb.add(self.tab_general, text="Ship, Money & Date")
+            nb.add(self.tab_modules, text="Modules & Parts")
+            nb.add(self.tab_flags, text="Flags, Contracts & Alerts")
+
+            self._build_general_tab()
+            self._build_modules_tab()
+            self._build_flags_tab()
+
+            self.status_var = tk.StringVar(
+                value="Fitting Lab data: loaded" if self.lab else "Fitting Lab data: not cached yet (click Sync Lab Data)"
+            )
+            bar = ttk.Frame(self.root, padding=(12, 4))
+            bar.pack(fill="x")
+            ttk.Label(bar, textvariable=self.status_var, foreground=MUTED).pack(side="left")
+
+        def _entry(self, parent: Any, var: tk.Variable, width: int = 28) -> tk.Entry:
+            return tk.Entry(
+                parent,
+                textvariable=var,
+                width=width,
+                bg="#0d1117",
+                fg=FG,
+                insertbackground=FG,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=BORDER,
+            )
+
+        def _build_general_tab(self) -> None:
+            card = ttk.Frame(self.tab_general, style="Card.TFrame", padding=16)
+            card.pack(fill="x")
+
+            self.v_pilot = tk.StringVar()
+            self.v_ship_name = tk.StringVar()
+            self.v_hull = tk.StringVar()
+            self.v_credits = tk.StringVar()
+            self.v_date = tk.StringVar()
+            self.v_station = tk.StringVar()
+            self.v_diff = tk.StringVar()
+            self.v_sector = tk.StringVar()
+
+            rows = [
+                ("Pilot Name:", self.v_pilot),
+                ("Ship Name:", self.v_ship_name),
+                ("Credits (Cr):", self.v_credits),
+                ("In-Game Date (YY-MM-DD H:MM):", self.v_date),
+                ("Docked Station Rego:", self.v_station),
+                ("Difficulty (0-2):", self.v_diff),
+                ("Sector ID:", self.v_sector),
+            ]
+            for r, (label, var) in enumerate(rows):
+                ttk.Label(card, text=label, style="Card.TLabel").grid(row=r, column=0, sticky="w", pady=5, padx=(0, 12))
+                self._entry(card, var, 34).grid(row=r, column=1, sticky="w", ipady=3, pady=5)
+
+            # Hull selector (3 starter hulls + any from ois-fitting-lab)
+            ttk.Label(card, text="Ship Hull:", style="Card.TLabel").grid(row=len(rows), column=0, sticky="w", pady=5, padx=(0, 12))
+            self.hull_combo = ttk.Combobox(
+                card,
+                textvariable=self.v_hull,
+                values=[f"{hid} — {hname}" for hid, hname in self.hull_choices],
+                width=42,
+            )
+            self.hull_combo.grid(row=len(rows), column=1, sticky="w", pady=5)
+
+            # Hull damage readout + quick repair
+            dmg_card = ttk.Frame(self.tab_general, style="Card.TFrame", padding=16)
+            dmg_card.pack(fill="x", pady=(10, 0))
+            ttk.Label(dmg_card, text="Hull Integrity & Quick Actions", style="Sec.TLabel").pack(anchor="w", pady=(0, 6))
+            self.hull_dmg_var = tk.StringVar(value="Load a save to inspect hull damage.")
+            ttk.Label(dmg_card, textvariable=self.hull_dmg_var, style="Card.TLabel").pack(anchor="w", pady=(0, 8))
+            btn_row = tk.Frame(dmg_card, bg=CARD)
+            btn_row.pack(anchor="w")
+            ttk.Button(btn_row, text="Repair All Hull Sections", command=self._repair_hull).pack(side="left", padx=(0, 8))
+            ttk.Button(btn_row, text="Repair All Parts (100%)", command=self._repair_all_parts).pack(side="left", padx=(0, 8))
+            ttk.Button(btn_row, text="Set Credits = 1,000,000", command=lambda: self.v_credits.set("1000000")).pack(side="left")
+
+        def _build_modules_tab(self) -> None:
+            wrap = ttk.Frame(self.tab_modules)
+            wrap.pack(fill="both", expand=True)
+            wrap.columnconfigure(0, weight=1)
+            wrap.columnconfigure(1, weight=2)
+            wrap.rowconfigure(0, weight=1)
+
+            left = ttk.Frame(wrap, style="Card.TFrame", padding=10)
+            left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+            ttk.Label(left, text="Installed Modules", style="Sec.TLabel").pack(anchor="w", pady=(0, 6))
+            self.mod_list = tk.Listbox(
+                left, bg="#0d1117", fg=FG, selectbackground=ACCENT, selectforeground="#000000",
+                relief="flat", highlightthickness=1, highlightbackground=BORDER,
+            )
+            self.mod_list.pack(fill="both", expand=True)
+            self.mod_list.bind("<<ListboxSelect>>", lambda _e: self._on_mod_select())
+
+            right = ttk.Frame(wrap, style="Card.TFrame", padding=10)
+            right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+            hdr = tk.Frame(right, bg=CARD)
+            hdr.pack(fill="x", pady=(0, 6))
+            self.mod_hdr_var = tk.StringVar(value="Select a module on the left")
+            ttk.Label(hdr, textvariable=self.mod_hdr_var, style="Sec.TLabel").pack(side="left")
+            ttk.Button(hdr, text="Repair Module Parts", command=self._repair_selected_mod).pack(side="right")
+            ttk.Button(hdr, text="Apply Slot Edits", command=self._apply_slot_edits).pack(side="right", padx=6)
+
+            canvas = tk.Canvas(right, bg=CARD, highlightthickness=0)
+            sb = ttk.Scrollbar(right, orient="vertical", command=canvas.yview)
+            self.slots_frame = tk.Frame(canvas, bg=CARD)
+            self.slots_frame.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.create_window((0, 0), window=self.slots_frame, anchor="nw")
+            canvas.configure(yscrollcommand=sb.set)
+            canvas.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+
+            comp_values = ["-1 — (empty)"] + [f"{cid} — {self.comp_names.get(cid, f'Part {cid}')}" for cid in sorted(self.comp_names)]
+            if len(comp_values) == 1:
+                comp_values += [f"{cid} — Part {cid}" for cid in range(0, 120)]
+            self._comp_values = comp_values
+
+            for i in range(20):
+                ttk.Label(self.slots_frame, text=f"Slot {i:02d}:", style="Muted.TLabel").grid(row=i, column=0, sticky="w", padx=(0, 6), pady=2)
+                cvar = tk.StringVar(value="-1 — (empty)")
+                hvar = tk.StringVar(value="100.0")
+                cb = ttk.Combobox(self.slots_frame, textvariable=cvar, values=comp_values, width=36)
+                cb.grid(row=i, column=1, sticky="w", padx=(0, 8), pady=2)
+                self._slot_combos.append(cb)
+                self._entry(self.slots_frame, hvar, 7).grid(row=i, column=2, sticky="w", pady=2)
+                ttk.Label(self.slots_frame, text="%", style="Muted.TLabel").grid(row=i, column=3, sticky="w", padx=(2, 0))
+                self._slot_widgets.append((cvar, hvar))
+
+        def _build_flags_tab(self) -> None:
+            top = ttk.Frame(self.tab_flags, style="Card.TFrame", padding=10)
+            top.pack(fill="x", pady=(0, 8))
+            ttk.Label(top, text="Filter:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+            self.flag_filter_var = tk.StringVar(value="")
+            fe = self._entry(top, self.flag_filter_var, 26)
+            fe.pack(side="left", ipady=2, padx=(0, 8))
+            self.flag_filter_var.trace_add("write", lambda *_a: self._refresh_flags())
+            for lbl, pat in (
+                ("All", ""),
+                ("Modules", "has_module_"),
+                ("Parts", "has_component_"),
+                ("Hacking", "failed_hacking_"),
+            ):
+                ttk.Button(top, text=lbl, command=lambda p=pat: self.flag_filter_var.set(p)).pack(side="left", padx=2)
+            ttk.Button(top, text="Clear failed_hacking_*", command=self._clear_hack_flags).pack(side="right")
+
+            mid = ttk.Frame(self.tab_flags, style="Card.TFrame", padding=10)
+            mid.pack(fill="both", expand=True)
+            self.flag_list = tk.Listbox(
+                mid, bg="#0d1117", fg=FG, selectbackground=ACCENT, selectforeground="#000000",
+                relief="flat", highlightthickness=1, highlightbackground=BORDER,
+            )
+            self.flag_list.pack(side="left", fill="both", expand=True)
+            fsb = ttk.Scrollbar(mid, orient="vertical", command=self.flag_list.yview)
+            fsb.pack(side="right", fill="y")
+            self.flag_list.configure(yscrollcommand=fsb.set)
+
+            bot = ttk.Frame(self.tab_flags, style="Card.TFrame", padding=10)
+            bot.pack(fill="x", pady=(8, 0))
+            self.new_flag_var = tk.StringVar()
+            self._entry(bot, self.new_flag_var, 34).pack(side="left", ipady=3, padx=(0, 8))
+            ttk.Button(bot, text="Add Flag", command=self._add_flag).pack(side="left", padx=3)
+            ttk.Button(bot, text="Remove Selected", command=self._remove_flag).pack(side="left", padx=3)
+            ttk.Label(
+                bot,
+                text="Note: Live world/contract/belligerent records sit in the trailing binary section (preserved verbatim for safety).",
+                style="Muted.TLabel",
+            ).pack(side="right")
+
+        # --- Actions ---
+
+        def _sync_lab_data(self) -> None:
+            self.status_var.set("Downloading data.json from Voidless7125/ois-fitting-lab…")
+
+            def worker() -> None:
+                try:
+                    data = fetch_fitting_lab_data()
+                except Exception as exc:
+                    msg = str(exc)
+                    self.root.after(0, lambda m=msg: self.status_var.set(f"Sync failed: {m}"))
+                    return
+                self.root.after(0, lambda d=data: self._on_lab_synced(d))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _on_lab_synced(self, data: dict[str, Any]) -> None:
+            self.lab = data
+            self.mod_names, self.comp_names, self.hull_choices = build_lab_lookups(data)
+            self.hull_combo.configure(values=[f"{hid} — {hname}" for hid, hname in self.hull_choices])
+            self._comp_values = ["-1 — (empty)"] + [
+                f"{cid} — {self.comp_names[cid]}" for cid in sorted(self.comp_names)
+            ]
+            for cb in self._slot_combos:
+                cb.configure(values=self._comp_values)
+            self._refresh_modules()
+            self.status_var.set(
+                f"Synced Fitting Lab data: {len(self.mod_names)} modules, {len(self.comp_names)} parts."
+            )
+
+        def _open_dialog(self) -> None:
+            p = filedialog.askopenfilename(
+                title="Open Objects in Space save",
+                initialdir=str(default_save_dir()),
+                filetypes=[("OiS Save Files", "*.sav"), ("All files", "*.*")],
+            )
+            if p:
+                self._load_path(Path(p))
+
+        def _load_path(self, path: Path) -> None:
+            try:
+                sv = parse_save(path.read_bytes())
+            except Exception as exc:
+                messagebox.showerror("Could not open save", str(exc))
+                return
+            self.save_path = path
+            self.sv = sv
+            self.path_var.set(path.name)
+            self.v_pilot.set(str(sv.get_meta(1001, "")))
+            self.v_ship_name.set(str(sv.get_meta(1003, sv.ship_strings[1])))
+            self.v_credits.set(str(sv.get_meta(1002, 0)))
+            self.v_date.set(str(sv.get_meta(1007, "")))
+            self.v_station.set(str(sv.get_meta(1009, "")))
+            self.v_diff.set(str(sv.difficulty))
+            self.v_sector.set(str(sv.ship_sector))
+            hull_id = str(sv.get_meta(1004, sv.ship_strings[0]))
+            match = next((f"{h} — {n}" for h, n in self.hull_choices if h == hull_id), hull_id)
+            self.v_hull.set(match)
+            self._refresh_hull_label()
+            self._refresh_modules()
+            self._refresh_flags()
+            self.status_var.set(f"Loaded {path.name} ({len(sv.modules)} modules, {len(sv.flags)} flags).")
+
+        def _collect_general(self) -> None:
+            if not self.sv:
+                return
+            sv = self.sv
+            sv.set_meta(1001, 1, self.v_pilot.get().strip())
+            sv.title = self.v_pilot.get().strip() or sv.title
+            sname = self.v_ship_name.get().strip()
+            sv.set_meta(1003, 1, sname)
+            sv.ship_strings[1] = sname
+            hull_id = self.v_hull.get().split(" — ", 1)[0].strip()
+            if hull_id:
+                sv.set_meta(1004, 1, hull_id)
+                sv.ship_strings[0] = hull_id
+            sv.set_meta(1002, 0, max(0, int(self.v_credits.get().strip() or "0")))
+            sv.set_meta(1007, 1, self.v_date.get().strip())
+            sv.set_meta(1009, 1, self.v_station.get().strip())
+            sv.difficulty = max(0, int(self.v_diff.get().strip() or "0"))
+            sv.ship_sector = max(0, int(self.v_sector.get().strip() or "0"))
+
+        def _refresh_hull_label(self) -> None:
+            if not self.sv:
+                return
+            parts = []
+            for idx, dmg in self.sv.hull:
+                nm = HULL_SECTION_NAMES[idx] if idx < len(HULL_SECTION_NAMES) else f"#{idx}"
+                parts.append(f"{nm}: {dmg:.1f} dmg")
+            self.hull_dmg_var.set("  |  ".join(parts) if parts else "No hull damage recorded.")
+
+        def _repair_hull(self) -> None:
+            if not self.sv:
+                return
+            for entry in self.sv.hull:
+                entry[1] = 0.0
+            self._refresh_hull_label()
+            self.status_var.set("All hull sections repaired.")
+
+        def _repair_all_parts(self) -> None:
+            if not self.sv:
+                return
+            for m in self.sv.modules:
+                for pair in m.comps:
+                    if pair[0] >= 0:
+                        pair[1] = 100.0
+            self._on_mod_select()
+            self.status_var.set("All installed components repaired to 100%.")
+
+        def _refresh_modules(self) -> None:
+            self.mod_list.delete(0, "end")
+            if not self.sv:
+                return
+            for m in self.sv.modules:
+                label = self.mod_names.get(m.mod_id, m.mod_id)
+                self.mod_list.insert("end", f"{label}  [{'ON' if m.on else 'OFF'}]")
+
+        def _on_mod_select(self) -> None:
+            if not self.sv:
+                return
+            sel = self.mod_list.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            self._selected_mod_idx = idx
+            m = self.sv.modules[idx]
+            self.mod_hdr_var.set(self.mod_names.get(m.mod_id, m.mod_id))
+            for i, (cvar, hvar) in enumerate(self._slot_widgets):
+                cid, hp = m.comps[i]
+                if cid < 0:
+                    cvar.set("-1 — (empty)")
+                    hvar.set("0.0")
+                else:
+                    cvar.set(f"{cid} — {self.comp_names.get(cid, f'Part {cid}')}")
+                    hvar.set(f"{hp:.1f}")
+
+        def _apply_slot_edits(self) -> None:
+            if not self.sv or self._selected_mod_idx is None:
+                return
+            m = self.sv.modules[self._selected_mod_idx]
+            for i, (cvar, hvar) in enumerate(self._slot_widgets):
+                cid_str = cvar.get().split(" — ", 1)[0].strip()
+                try:
+                    cid = int(cid_str)
+                except ValueError:
+                    cid = -1
+                try:
+                    hp = max(0.0, min(100.0, float(hvar.get().strip() or "0")))
+                except ValueError:
+                    hp = 100.0
+                m.comps[i] = [cid, hp]
+            self.status_var.set(f"Updated slots on {m.mod_id}.")
+
+        def _repair_selected_mod(self) -> None:
+            if not self.sv or self._selected_mod_idx is None:
+                return
+            m = self.sv.modules[self._selected_mod_idx]
+            for pair in m.comps:
+                if pair[0] >= 0:
+                    pair[1] = 100.0
+            self._on_mod_select()
+            self.status_var.set(f"Repaired all parts on {m.mod_id}.")
+
+        def _refresh_flags(self) -> None:
+            self.flag_list.delete(0, "end")
+            if not self.sv:
+                self._filtered_flags = []
+                return
+            q = self.flag_filter_var.get().strip().lower()
+            self._filtered_flags = [f for f in self.sv.flags if not q or q in f.lower()]
+            for f in self._filtered_flags:
+                self.flag_list.insert("end", f)
+
+        def _add_flag(self) -> None:
+            if not self.sv:
+                return
+            name = self.new_flag_var.get().strip()
+            if not name:
+                return
+            if name not in self.sv.flags:
+                self.sv.flags.append(name)
+                self._refresh_flags()
+                self.status_var.set(f"Added flag '{name}'.")
+            self.new_flag_var.set("")
+
+        def _remove_flag(self) -> None:
+            if not self.sv:
+                return
+            sel = self.flag_list.curselection()
+            if not sel:
+                return
+            name = self._filtered_flags[sel[0]]
+            self.sv.flags = [f for f in self.sv.flags if f != name]
+            self._refresh_flags()
+            self.status_var.set(f"Removed flag '{name}'.")
+
+        def _clear_hack_flags(self) -> None:
+            if not self.sv:
+                return
+            before = len(self.sv.flags)
+            self.sv.flags = [f for f in self.sv.flags if not f.startswith("failed_hacking_")]
+            removed = before - len(self.sv.flags)
+            self._refresh_flags()
+            self.status_var.set(f"Cleared {removed} failed_hacking_* flag(s).")
+
+        def _save_to(self, target: Path) -> None:
+            if not self.sv:
+                return
+            try:
+                self._collect_general()
+                self._apply_slot_edits()
+                out = write_save(self.sv)
+            except Exception as exc:
+                messagebox.showerror("Save failed", str(exc))
+                return
+            if target.is_file():
+                bak = target.with_suffix(target.suffix + ".bak")
+                if not bak.is_file():
+                    shutil.copy2(target, bak)
+            target.write_bytes(out)
+            self.save_path = target
+            self.path_var.set(target.name)
+            self.status_var.set(f"Saved {target.name} ({len(out)} bytes).")
+
+        def _save(self) -> None:
+            if not self.sv:
+                return
+            if not self.save_path:
+                self._save_as()
+                return
+            self._save_to(self.save_path)
+
+        def _save_as(self) -> None:
+            if not self.sv:
+                return
+            p = filedialog.asksaveasfilename(
+                title="Save Objects in Space file",
+                initialdir=str(self.save_path.parent if self.save_path else default_save_dir()),
+                defaultextension=".sav",
+                filetypes=[("OiS Save Files", "*.sav"), ("All files", "*.*")],
+            )
+            if p:
+                self._save_to(Path(p))
+
+    root = tk.Tk()
+    SaveEditorApp(root)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    arg = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    raise SystemExit(run_gui(arg))

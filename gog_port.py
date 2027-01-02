@@ -198,6 +198,7 @@ UNPORTED: dict[str, str] = {
     "fix_month_days_table": "Calendar month lengths (Aug-Dec fixed: 31/30/31/30/31)",
     "fix_hack_detected_report": "Detected hack reports attacker to authorities & aggros target",
     "fix_time_compression_shift_override": "Time compression: hold Shift to override hazard warnings",
+    "fix_null_ship_ui_refresh": "Null-ship/UI guard in screen refresh (0x005302AD crash)",
 }
 
 LO, HI = 0x401000, 0x700000

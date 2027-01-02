@@ -29,6 +29,7 @@ confirmed them in a live game yet.
 | "Escort: Make a Break" co-op scenario would not load | A one-character typo in an include | Corrected | 0.1.0 |
 | "Quit to Menu" or "Quit to OS" froze or did nothing when you were a LAN client | The client was never disconnected | Disconnects first | 0.3.6 |
 | Crash in `enceladus_power` room when rebuilding console top bars | `RoomObject::resetTopBars` dereferenced a null tab screen pointer | Added null-screen guard | 0.4.3 |
+| Crash in screen refresh (`0x005302AD`, called from `0x00556BA8`) | `[edx+0xd0]` / `[ecx+0x224]` dereferenced without null checks | Added null guard skipping the UI refresh | 0.4.3 |
 | Game failed to launch with FMOD 2.02+ DLLs (`OIS-Update` 1.3+) | `FMOD_System_Create` expected the older FMOD 1.x header version | Added runtime-detecting FMOD 2.02+ headerversion shim | 0.4.3 |
 
 ## Autopilot and flight
@@ -44,7 +45,7 @@ confirmed them in a live game yet.
 | Some NPC ships turned up with IFF off and reactors off ("Unknown" in red), such as the SS Jolly Rancher | A flag was never cleared and held leftover memory | Cleared in the constructor | 0.4.1 |
 | Unidentified (`?`) contacts on the Nav Map leaked whether they were real ships vs sensor ghosts via `RCTR:` | Nav Map checked `entry->realObject != nullptr` instead of sensor state | Masks `RCTR:` as `unknown` while unidentified unless sensors detect reactor activity | 0.4.3 |
 | Sensor ghosts always spawned right on top of the player (`43–115 Gm`) | Spawn distance was hardcoded to `8d10 + 35` | Scaled to the player's sensor range | 0.4.3 |
-| Hacking a non-pirate ship (Authority or law-abiding Trader) and getting caught had no consequences (and initially spammed `PIRACY FINE` emails / ignored IFF off) | `onHackDetected` only aggroed Pirates and reckless smugglers | Deduplicated per target, checks IFF (`[[edi+0x40]+0x34]`): IFF ON warns you, aggros target (`120 s`), and reports you once; IFF OFF logs an alert without fining or reporting your identity | 0.4.3 |
+| Hacking a non-pirate ship (Authority or law-abiding Trader) and getting caught had no consequences | `onHackDetected` only aggroed Pirates and reckless smugglers | Deduplicated per target, broadcasts `SECURITY ALERT!` on `RTCOMMS` (`0x0051a490`), warns you on screen, and checks IFF (`[[edi+0x40]+0x34]`): IFF ON aggros target (`120 s`) and reports you once; IFF OFF broadcasts anonymously without fining you | 0.4.3 |
 | In-game calendar skipped `10/31` (jumping straight from `10/30` to `11/01`) and defaulted cargo contracts | Both client and server month-day tables alternated `31/30` through December | Fixed Aug–Dec to `31/30/31/30/31` (client and server) | 0.4.3 |
 | Deactivating EMCON left IFF turned off | `doActiveEMCONMode` cleared IFF without saving its prior state | Saves and restores IFF state | 0.4.3 |
 | Docking re-enabled disconnected or open modules in Engineering | `Ship::setDocked` always ran its EMCON-restore loop | Only restores when exiting EMCON, and skips open/unbolted modules (client and server) | 0.4.3 |
@@ -114,7 +115,7 @@ confirmed them in a live game yet.
 | Console Weapons and Cargo tabs ignored helm damage on three ships | Missing `linkto=helm` | Added | 0.4.0 |
 | Enceladus airlock door buttons did not line up with their plates | Colliders 1-2 units off | Moved | 0.3.8 |
 | Enceladus Dock Con "Undock" button was 30 px left | `x=128` | `x=158` | 0.3.8 |
-| No way to override time compression hazard cancellation | `canUseTimeCompression` unconditionally cancelled inside any hazard | Holding `Shift` overrides the hazard cancellation check | 0.4.3 |
+| No way to override time compression hazard or threat cancellation | `canUseTimeCompression` unconditionally cancelled inside hazards (`0x0040bc71`) and near threatening vessels (`0x0040beb4`) | Holding `Shift` overrides both cancellation checks | 0.4.3 |
 | Module boot screens finished booting before displaying all startup text lines | Progress % divided by unmodified `boottime` instead of effective boot time | Scales line speed to match effective boot time | 0.4.3 |
 
 ## Data and text

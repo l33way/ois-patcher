@@ -4264,15 +4264,19 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     # Preserve caller-saved registers
     s += bytes.fromhex("505152")  # push eax; push ecx; push edx
 
-    # mov eax, [ebx+0x44]; test eax, eax; je .skip
+    # mov eax, [ebx+0x44]; test eax, eax; je .skip (near jump)
     s += bytes.fromhex("8b434485c0")
     je_skip_1 = len(s)
-    s += b"\x74\x00"
+    s += b"\x0f\x84\x00\x00\x00\x00"
 
-    # Deduplicate: cmp [eax+0x40], edi; je .skip  (already aggroed / reported this vessel)
+    # Deduplicate: cmp [eax+0x40], edi; je .skip  (near jump)
     s += bytes.fromhex("397840")
     je_skip_2 = len(s)
-    s += b"\x74\x00"
+    s += b"\x0f\x84\x00\x00\x00\x00"
+
+    # Save esi (we'll hold ai = [ebx+0x44] in esi across helper calls)
+    s += bytes.fromhex("56")      # push esi
+    s += bytes.fromhex("8bf0")    # mov esi, eax
 
     # Check attacker IFF: mov ecx, [edi+0x40]; test ecx, ecx; je .iff_off; cmp byte ptr [ecx+0x34], 0; je .iff_off
     s += bytes.fromhex("8b4f4085c9")
@@ -4283,10 +4287,10 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     s += b"\x74\x00"
 
     # --- IFF ON path ---
-    # mov [eax+0x40], edi; mov [eax+0x44], 120.0f
-    s += bytes.fromhex("897840c740440000f042")
+    # mov [esi+0x40], edi; mov [esi+0x44], 120.0f
+    s += bytes.fromhex("897e40c746440000f042")
 
-    # Queue warning message (PIC): call $+5; pop edx; add edx, delta; push edx; push 3; push [edi+0x224]; call LOG_FN; add esp, 0x0c
+    # 1) On-screen warning message (PIC)
     s += bytes.fromhex("e800000000")      # call .next1
     pic_on_base = len(s)
     s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
@@ -4295,7 +4299,33 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
     s += bytes.fromhex("83c40c")
 
-    # GameLogic::getInstance()->reportBelligerent(attacker->rego, 1)
+    # 2) Broadcast on RTCOMMS for all ships to see (0x0051a490)
+    BROADCAST_FN = 0x0051A490
+    STR_ASSIGN_FN = 0x004028D0
+    comms_iff_on = b"SECURITY ALERT! Vessel attempting unauthorized hack! Reporting to authorities."
+    comms_iff_off = b"SECURITY ALERT! Unidentified vessel attempting unauthorized hack!"
+
+    s += bytes.fromhex("837e3c00")        # cmp [esi+0x3c], 0
+    je_no_bc_on = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("83ec188bcc")      # sub esp, 0x18; mov ecx, esp
+    s += bytes.fromhex("c7411000000000c741140f000000c60100")  # empty SSO std::string
+    s += b"\x68" + struct.pack("<I", len(comms_iff_on))
+    s += bytes.fromhex("e800000000")      # call .bc_on_pic
+    pic_bc_on_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_bc_on = len(s) - 4
+    s += bytes.fromhex("52")              # push edx
+    s += b"\xE8" + struct.pack("<i", STR_ASSIGN_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83ec188bcc")      # sub esp, 0x18; mov ecx, esp
+    s += bytes.fromhex("8b566c81c23802000052")  # mov edx, [esi+0x6c]; add edx, 0x238; push edx
+    s += b"\xE8" + struct.pack("<i", STR_COPY_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8b4e3c6a03")      # mov ecx, [esi+0x3c]; push 3
+    s += b"\xE8" + struct.pack("<i", BROADCAST_FN - (stub_va + len(s) + 5))
+    no_bc_on_pos = len(s)
+    s[je_no_bc_on + 1] = no_bc_on_pos - (je_no_bc_on + 2)
+
+    # 3) GameLogic::getInstance()->reportBelligerent(attacker->rego, 1)
     s += bytes.fromhex("83ec18")          # sub esp, 0x18
     s += bytes.fromhex("8bcc")            # mov ecx, esp
     s += bytes.fromhex("8d8738020000")    # lea eax, [edi+0x238]
@@ -4305,14 +4335,14 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     s += b"\xE8" + struct.pack("<i", GET_GAMELOGIC_FN - (stub_va + len(s) + 5))
     s += bytes.fromhex("8bc8")            # mov ecx, eax
     s += b"\xE8" + struct.pack("<i", REPORT_BELLIGERENT_FN - (stub_va + len(s) + 5))
-    jmp_skip = len(s)
+    jmp_pop_esi = len(s)
     s += b"\xEB\x00"
 
     # --- IFF OFF path ---
     iff_off_pos = len(s)
     s[je_iff_off_1 + 1] = iff_off_pos - (je_iff_off_1 + 2)
     s[je_iff_off_2 + 1] = iff_off_pos - (je_iff_off_2 + 2)
-    # Do NOT report, fine, or lock target (authorities have to find you).
+    # 1) On-screen warning (no fine, no report, no target lock)
     s += bytes.fromhex("e800000000")      # call .next2
     pic_off_base = len(s)
     s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
@@ -4321,10 +4351,34 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
     s += bytes.fromhex("83c40c")
 
+    # 2) Broadcast on RTCOMMS without naming the player
+    s += bytes.fromhex("837e3c00")        # cmp [esi+0x3c], 0
+    je_no_bc_off = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("83ec188bcc")      # sub esp, 0x18; mov ecx, esp
+    s += bytes.fromhex("c7411000000000c741140f000000c60100")
+    s += b"\x68" + struct.pack("<I", len(comms_iff_off))
+    s += bytes.fromhex("e800000000")      # call .bc_off_pic
+    pic_bc_off_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_bc_off = len(s) - 4
+    s += bytes.fromhex("52")
+    s += b"\xE8" + struct.pack("<i", STR_ASSIGN_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83ec188bcc")
+    s += bytes.fromhex("8b566c81c23802000052")
+    s += b"\xE8" + struct.pack("<i", STR_COPY_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8b4e3c6a03")
+    s += b"\xE8" + struct.pack("<i", BROADCAST_FN - (stub_va + len(s) + 5))
+    no_bc_off_pos = len(s)
+    s[je_no_bc_off + 1] = no_bc_off_pos - (je_no_bc_off + 2)
+
+    pop_esi_pos = len(s)
+    s[jmp_pop_esi + 1] = pop_esi_pos - (jmp_pop_esi + 2)
+    s += bytes.fromhex("5e")  # pop esi
+
     skip_pos = len(s)
-    s[je_skip_1 + 1] = skip_pos - (je_skip_1 + 2)
-    s[je_skip_2 + 1] = skip_pos - (je_skip_2 + 2)
-    s[jmp_skip + 1] = skip_pos - (jmp_skip + 2)
+    struct.pack_into("<i", s, je_skip_1 + 2, skip_pos - (je_skip_1 + 6))
+    struct.pack_into("<i", s, je_skip_2 + 2, skip_pos - (je_skip_2 + 6))
 
     s += bytes.fromhex("5a5958")  # pop edx; pop ecx; pop eax
     s += b"\xE9" + struct.pack("<i", RESUME - (stub_va + len(s) + 5))
@@ -4333,11 +4387,65 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
     code_pad = b"\x90" * (-len(s) % 4)
     msg_on_off = len(s) + len(code_pad)
     msg_off_off = msg_on_off + len(msg_iff_on)
+    bc_on_bytes = comms_iff_on + b"\x00"
+    bc_off_bytes = comms_iff_off + b"\x00"
+    bc_on_off = msg_off_off + len(msg_iff_off)
+    bc_off_off = bc_on_off + len(bc_on_bytes)
     struct.pack_into("<i", s, fix_msg_on, msg_on_off - pic_on_base)
     struct.pack_into("<i", s, fix_msg_off, msg_off_off - pic_off_base)
+    struct.pack_into("<i", s, fix_bc_on, bc_on_off - pic_bc_on_base)
+    struct.pack_into("<i", s, fix_bc_off, bc_off_off - pic_bc_off_base)
 
-    raw = bytes(s) + code_pad + msg_iff_on + msg_iff_off
+    raw = bytes(s) + code_pad + msg_iff_on + msg_iff_off + bc_on_bytes + bc_off_bytes
     blob = raw + b"\x90" * (-len(raw) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: Guard 0x005302A7 against null player ship / UI owner pointer.
+#
+# In 0x00530260 (called from 0x00556BA8), [edx+0xd0] (player Ship*) and
+# [ecx+0x224] (UI/screen owner) are dereferenced twice with no null checks,
+# crashing at 0x005302AD if the ship/UI state is null during a transition.
+# ============================================================
+
+
+def fix_null_ship_ui_refresh(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Null-ship/UI guard in screen refresh (0x005302AD crash)"
+    SITE = 0x005302A7
+    RESUME = 0x005302B3
+    SKIP = 0x005302E1
+    EXPECT = bytes.fromhex("8b8ad00000008bb124020000")
+
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("8b8ad0000000")    # mov ecx, [edx+0xd0]
+    s += bytes.fromhex("85c9")            # test ecx, ecx
+    je_skip_1 = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("8bb124020000")    # mov esi, [ecx+0x224]
+    s += bytes.fromhex("85f6")            # test esi, esi
+    je_skip_2 = len(s)
+    s += b"\x74\x00"
+    s += b"\xE9" + struct.pack("<i", RESUME - (stub_va + len(s) + 5))
+
+    skip_pos = len(s)
+    s[je_skip_1 + 1] = skip_pos - (je_skip_1 + 2)
+    s[je_skip_2 + 1] = skip_pos - (je_skip_2 + 2)
+    s += b"\xE9" + struct.pack("<i", SKIP - (stub_va + len(s) + 5))
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
 
     off = _checked_offset(pe, SITE)
@@ -4453,7 +4561,77 @@ def fix_time_compression_shift_override(data, pe, ptch_va, ptch_off, cave_cursor
 
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
-    return cave_cursor + len(blob)
+    cave_cursor += len(blob)
+
+    # Second hook: threatening vessel detected nearby (0x0040BEB4, 10 bytes)
+    # -> if Shift is held, jump to 0x0040BE9E (return true / allow).
+    THREAT_SITE = 0x0040BEB4
+    THREAT_ALLOW = 0x0040BE9E
+    THREAT_RESUME = 0x0040BEBE
+    THREAT_MSG = 0x005E4CA4
+    THREAT_EXPECT = bytes.fromhex("8b4d086a3e68a44c5e00")
+    if verify_site(data, pe, THREAT_SITE, THREAT_EXPECT, label + " (threat)") is not None:
+        neutralize_relocations(data, pe, THREAT_SITE, len(THREAT_EXPECT), label + " (threat)")
+        ts_va = ptch_va + cave_cursor
+        t = bytearray()
+        t += bytes.fromhex("505152")
+        t += bytes.fromhex("e800000000")      # call .tb1
+        tb1 = len(t)
+        t += bytes.fromhex("58")              # pop eax
+        t += bytes.fromhex("8d9000000000")    # lea edx, [eax + user32_delta]
+        t_u32 = len(t) - 4
+        t += bytes.fromhex("52")
+        t += bytes.fromhex("0500000000")      # add eax, iat_gmhw_delta
+        t_gmhw = len(t) - 4
+        t += bytes.fromhex("ff1085c0")        # call [eax]; test eax, eax
+        tj_c1 = len(t)
+        t += b"\x74\x00"
+        t += bytes.fromhex("e800000000")      # call .tb2
+        tb2 = len(t)
+        t += bytes.fromhex("59")              # pop ecx
+        t += bytes.fromhex("8d9100000000")    # lea edx, [ecx + gaks_delta]
+        t_gaks = len(t) - 4
+        t += bytes.fromhex("5250")
+        t += bytes.fromhex("81c100000000")    # add ecx, iat_gpa_delta
+        t_gpa = len(t) - 4
+        t += bytes.fromhex("ff1185c0")        # call [ecx]; test eax, eax
+        tj_c2 = len(t)
+        t += b"\x74\x00"
+        t += bytes.fromhex("6a10ffd066a90080")
+        tj_allow = len(t)
+        t += b"\x75\x00"
+
+        tc_pos = len(t)
+        t[tj_c1 + 1] = tc_pos - (tj_c1 + 2)
+        t[tj_c2 + 1] = tc_pos - (tj_c2 + 2)
+        t += bytes.fromhex("5a5958")
+        t += bytes.fromhex("8b4d086a3e")
+        t += bytes.fromhex("e800000000")      # call .tb3
+        tb3 = len(t)
+        t += bytes.fromhex("58")              # pop eax
+        t += bytes.fromhex("0500000000")      # add eax, THREAT_MSG - (ts_va + tb3)
+        t_msg = len(t) - 4
+        t += bytes.fromhex("50")              # push eax
+        t += b"\xE9" + struct.pack("<i", THREAT_RESUME - (ts_va + len(t) + 5))
+
+        ta_pos = len(t)
+        t[tj_allow + 1] = ta_pos - (tj_allow + 2)
+        t += bytes.fromhex("5a5958")
+        t += b"\xE9" + struct.pack("<i", THREAT_ALLOW - (ts_va + len(t) + 5))
+
+        struct.pack_into("<i", t, t_u32, (stub_va + u32_off) - (ts_va + tb1))
+        struct.pack_into("<i", t, t_gmhw, IAT_GET_MOD_HANDLE_W - (ts_va + tb1))
+        struct.pack_into("<i", t, t_gaks, (stub_va + gaks_off) - (ts_va + tb2))
+        struct.pack_into("<i", t, t_gpa, IAT_GET_PROC_ADDR - (ts_va + tb2))
+        struct.pack_into("<i", t, t_msg, THREAT_MSG - (ts_va + tb3))
+
+        tblob = bytes(t) + b"\x90" * (-len(t) % 4)
+        data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(tblob)] = tblob
+        toff = _checked_offset(pe, THREAT_SITE)
+        data[toff:toff + len(THREAT_EXPECT)] = b"\xE9" + struct.pack("<i", ts_va - (THREAT_SITE + 5)) + b"\x90" * (len(THREAT_EXPECT) - 5)
+        cave_cursor += len(tblob)
+
+    return cave_cursor
 
 
 # ============================================================
@@ -6217,6 +6395,7 @@ def main():
     cave_cursor = fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_null_ship_ui_refresh(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_time_compression_shift_override(data, pe, ptch_va, ptch_off, cave_cursor)
     fix_month_days_table(data, pe, server=False)
 

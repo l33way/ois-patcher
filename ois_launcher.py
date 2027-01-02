@@ -303,7 +303,8 @@ def detect_crash_in_log(text: str) -> bool:
     """Return True if newly logged game output indicates a crash."""
     lower = text.lower()
     return (
-        "game crashed" in lower
+        "[crash]:" in lower
+        or "game crash" in lower
         or "exception_" in lower
         or "symgetsymfromaddr64" in lower
     )
@@ -1002,7 +1003,8 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             shortcut_bar.grid(row=0, column=2, rowspan=4, sticky="e", padx=(16, 0))
             status_card.columnconfigure(1, weight=1)
             RoundedButton(shortcut_bar, text="Copy Steam Launch Option", command=self._copy_steam_option, bg_parent=CARD, width=240, height=30).pack(fill="x", pady=(0, 6))
-            RoundedButton(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut, bg_parent=CARD, width=240, height=30).pack(fill="x")
+            RoundedButton(shortcut_bar, text="Create Desktop Shortcut", command=self._create_shortcut, bg_parent=CARD, width=240, height=30).pack(fill="x", pady=(0, 6))
+            RoundedButton(shortcut_bar, text="Open Save Editor", command=self._open_save_editor, bg_parent=CARD, width=240, height=30).pack(fill="x")
 
             # Live log search bar + view
             log_search_bar = tk.Frame(overview_tab, bg=CARD, highlightbackground=CARD_BORDER, highlightthickness=1, padx=8, pady=5)
@@ -1285,7 +1287,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
 
             add_row = tk.Frame(right, bg=CARD)
             add_row.pack(fill="x", pady=(0, 10))
-            self.music_yt_btn = RoundedButton(add_row, text="Add from YouTube", command=self._add_music_from_youtube, bg_parent=CARD, accent=True, padx=14, height=30)
+            self.music_yt_btn = RoundedButton(add_row, text="Add from YouTube", command=self._add_music_from_youtube, bg_parent=CARD, primary=True, padx=14, height=30)
             self.music_yt_btn.pack(side="left", padx=(0, 8))
             RoundedButton(add_row, text="Add Local MP3...", command=self._add_local_mp3, bg_parent=CARD, padx=14, height=30).pack(side="left")
 
@@ -1760,6 +1762,13 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
                 "Paste this into Steam -> Objects in Space -> Properties -> Launch Options "
                 "to open this launcher when clicking Play in Steam.",
             )
+
+        def _open_save_editor(self) -> None:
+            editor = HERE / "ois_save_editor.py"
+            if not editor.is_file():
+                self._append_log("[save editor] ois_save_editor.py not found.\n")
+                return
+            subprocess.Popen([sys.executable, str(editor)])
 
         def _create_shortcut(self) -> None:
             try:
