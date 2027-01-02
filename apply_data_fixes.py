@@ -731,10 +731,26 @@ FIXES = {
     "scc_rachellechevailier.txt": [
         (1, "givelicense=pryamid", "givelicense=pyramidlogistics"),
     ],
-    # Hillary Temkin / SS Platypus: respect dup_shipdespawn so Bram Harper stops
-    # respawning and attacking every time you enter Tega.
+    # Hillary Temkin / SS Platypus: jumping directly from Sagan's Lights to Leo skips
+    # Tega (sector 3), so dup_ulencefederationconv1 never runs and dup_shipdespawn is
+    # never set -- causing Bram Harper to spawn and attack you later in Tega even after
+    # the mission is finished. Guard the ship, hail timedflag, and hail conversation on
+    # both paramedic endings, and also set dup_shipdespawn when either ending completes.
     "dup_ships.txt": [
-        (1, "req=dup_shipspawn\n", "req=dup_shipspawn\nreq=!dup_shipdespawn\n"),
+        (1, "req=dup_shipspawn\n",
+            "req=dup_shipspawn\nreq=!dup_shipdespawn\nreq=!dup_paramedicconv1done\nreq=!dup_paramedicconv2done\n"),
+    ],
+    "dup_timedflags.txt": [
+        (1, "req=dup_ulencefederationconv1ready\nreq=in_sector_3\nflag=dup_ulencefederationconv1\ndelay=.1\nend timedflag",
+            "req=dup_ulencefederationconv1ready\nreq=in_sector_3\nreq=!dup_paramedicconv1done\nreq=!dup_paramedicconv2done\nflag=dup_ulencefederationconv1\ndelay=.1\nend timedflag"),
+        (1, "req=dup_ulencefederationconv1done\nreq=!in_sector_3\nflag=dup_shipdespawn\nend timedflag",
+            "req=dup_ulencefederationconv1done\nreq=!in_sector_3\nflag=dup_shipdespawn\nend timedflag\n\n"
+            "begin timedflag\nreq=dup_paramedicconv1done\nflag=dup_shipdespawn\nend timedflag\n\n"
+            "begin timedflag\nreq=dup_paramedicconv2done\nflag=dup_shipdespawn\nend timedflag"),
+    ],
+    "dup_ulencefederation.txt": [
+        (1, "    req=dup_ulencefederationconv1\n    req=!dup_ulencefederationconv1done\n",
+            "    req=dup_ulencefederationconv1\n    req=!dup_ulencefederationconv1done\n    req=!dup_paramedicconv1done\n    req=!dup_paramedicconv2done\n"),
     ],
     # Queen Anne's Revenge: don't respawn in Cansa after being destroyed.
     "wsc_ships.txt": [
