@@ -114,6 +114,7 @@ confirmed them in a live game yet.
 | Console Weapons and Cargo tabs ignored helm damage on three ships | Missing `linkto=helm` | Added | 0.4.0 |
 | Enceladus airlock door buttons did not line up with their plates | Colliders 1-2 units off | Moved | 0.3.8 |
 | Enceladus Dock Con "Undock" button was 30 px left | `x=128` | `x=158` | 0.3.8 |
+| No way to override time compression hazard cancellation | `canUseTimeCompression` unconditionally cancelled inside any hazard | Holding `Shift` overrides the hazard cancellation check | 0.4.3 |
 | Module boot screens finished booting before displaying all startup text lines | Progress % divided by unmodified `boottime` instead of effective boot time | Scales line speed to match effective boot time | 0.4.3 |
 
 ## Data and text

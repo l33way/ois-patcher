@@ -197,6 +197,7 @@ UNPORTED: dict[str, str] = {
     "fix_boot_screen_progress_scale": "Module boot screens scale line speed to effective boot time",
     "fix_month_days_table": "Calendar month lengths (Aug-Dec fixed: 31/30/31/30/31)",
     "fix_hack_detected_report": "Detected hack reports attacker to authorities & aggros target",
+    "fix_time_compression_shift_override": "Time compression: hold Shift to override hazard warnings",
 }
 
 LO, HI = 0x401000, 0x700000

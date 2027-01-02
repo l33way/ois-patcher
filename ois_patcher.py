@@ -4349,6 +4349,114 @@ def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
 
 
 # ============================================================
+# Feature: Hold Shift to override Time Compression hazard cancellation.
+#
+# In Ship::canUseTimeCompression (0x0040bc71), being inside any hazard
+# unconditionally cancels time compression.  Hook 0x0040bc71 (15 bytes) so
+# that if the ship IS inside a hazard, we check GetAsyncKeyState(VK_SHIFT)
+# (resolved 100% PIC via GetModuleHandleW + GetProcAddress).  When Shift is
+# held, jump to 0x0040bcb7 to allow time compression through the hazard.
+# ============================================================
+
+
+def fix_time_compression_shift_override(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Time compression: hold Shift to override hazard warnings"
+    SITE = 0x0040BC71
+    ALLOW_VA = 0x0040BCB7
+    CANCEL_VA = 0x0040BC80
+    IAT_GET_MOD_HANDLE_W = 0x005CF0A0
+    IAT_GET_PROC_ADDR = 0x005CF084
+    EXPECT = bytes.fromhex("8b868401000085c0743c3858047437")
+
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    w_user32 = "user32.dll\x00".encode("utf-16le")
+    s_gaks = b"GetAsyncKeyState\x00"
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    # Replay: mov eax, [esi+0x184]; test eax, eax; je ALLOW; cmp [eax+4], bl; je ALLOW
+    s += bytes.fromhex("8b868401000085c0")
+    je_allow_1 = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("385804")
+    je_allow_2 = len(s)
+    s += b"\x74\x00"
+
+    # Inside hazard: save eax/ecx/edx and resolve user32!GetAsyncKeyState PIC
+    s += bytes.fromhex("505152")
+    s += bytes.fromhex("e800000000")      # call .b1
+    b1 = len(s)
+    s += bytes.fromhex("58")              # pop eax
+    s += bytes.fromhex("8d9000000000")    # lea edx, [eax + user32_delta]
+    fix_u32 = len(s) - 4
+    s += bytes.fromhex("52")              # push edx (L"user32.dll")
+    s += bytes.fromhex("0500000000")      # add eax, iat_gmhw_delta
+    fix_gmhw = len(s) - 4
+    s += bytes.fromhex("ff10")            # call dword ptr [eax] (GetModuleHandleW)
+    s += bytes.fromhex("85c0")            # test eax, eax
+    je_cancel_1 = len(s)
+    s += b"\x74\x00"
+
+    s += bytes.fromhex("e800000000")      # call .b2
+    b2 = len(s)
+    s += bytes.fromhex("59")              # pop ecx
+    s += bytes.fromhex("8d9100000000")    # lea edx, [ecx + gaks_delta]
+    fix_gaks = len(s) - 4
+    s += bytes.fromhex("5250")            # push edx ("GetAsyncKeyState"); push eax (hUser32)
+    s += bytes.fromhex("81c100000000")    # add ecx, iat_gpa_delta
+    fix_gpa = len(s) - 4
+    s += bytes.fromhex("ff11")            # call dword ptr [ecx] (GetProcAddress)
+    s += bytes.fromhex("85c0")            # test eax, eax
+    je_cancel_2 = len(s)
+    s += b"\x74\x00"
+
+    # Call GetAsyncKeyState(VK_SHIFT = 0x10)
+    s += bytes.fromhex("6a10")            # push 0x10
+    s += bytes.fromhex("ffd0")            # call eax
+    s += bytes.fromhex("66a90080")        # test ax, 0x8000
+    jnz_allow = len(s)
+    s += b"\x75\x00"
+
+    cancel_pos = len(s)
+    s[je_cancel_1 + 1] = cancel_pos - (je_cancel_1 + 2)
+    s[je_cancel_2 + 1] = cancel_pos - (je_cancel_2 + 2)
+    s += bytes.fromhex("5a5958")          # pop edx; pop ecx; pop eax
+    s += b"\xE9" + struct.pack("<i", CANCEL_VA - (stub_va + len(s) + 5))
+
+    allow_pop_pos = len(s)
+    s[jnz_allow + 1] = allow_pop_pos - (jnz_allow + 2)
+    s += bytes.fromhex("5a5958")          # pop edx; pop ecx; pop eax
+
+    allow_pos = len(s)
+    s[je_allow_1 + 1] = allow_pos - (je_allow_1 + 2)
+    s[je_allow_2 + 1] = allow_pos - (je_allow_2 + 2)
+    s += b"\xE9" + struct.pack("<i", ALLOW_VA - (stub_va + len(s) + 5))
+
+    pad = b"\x90" * (-len(s) % 4)
+    u32_off = len(s) + len(pad)
+    gaks_off = u32_off + len(w_user32)
+
+    struct.pack_into("<i", s, fix_u32, u32_off - b1)
+    struct.pack_into("<i", s, fix_gmhw, IAT_GET_MOD_HANDLE_W - (stub_va + b1))
+    struct.pack_into("<i", s, fix_gaks, gaks_off - b2)
+    struct.pack_into("<i", s, fix_gpa, IAT_GET_PROC_ADDR - (stub_va + b2))
+
+    raw = bytes(s) + pad + w_user32 + s_gaks
+    blob = raw + b"\x90" * (-len(raw) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
 # Fix: Aug-Dec month lengths in the calendar table (10/30 -> 11/01 bug).
 #
 # Both ois.exe (0x5e00e4) and ois_server.exe (0x5de00c) ship with:
@@ -6109,6 +6217,7 @@ def main():
     cave_cursor = fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_time_compression_shift_override(data, pe, ptch_va, ptch_off, cave_cursor)
     fix_month_days_table(data, pe, server=False)
 
     # --- PLUGIN HOOK ---

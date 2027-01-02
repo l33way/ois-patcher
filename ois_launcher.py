@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -363,6 +364,171 @@ def write_game_config(cfg_path: Path, updates: dict[str, str]) -> Path:
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_bytes(("\r\n".join(out_lines) + "\r\n").encode("utf-8"))
     return cfg_path
+
+
+# ---------------------------------------------------------------------------
+# Custom music playlist helpers (assets/music.txt + MP3 / YouTube import)
+# ---------------------------------------------------------------------------
+
+def slugify_filename(text: str) -> str:
+    """Turn a track title/artist into a safe lowercase ASCII filename stem."""
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", text.strip().lower()).strip("_")
+    return (cleaned[:80] or "custom_track")
+
+
+def parse_music_txt(path: Path) -> list[dict[str, str]]:
+    """Parse `begin track ... end track` entries from assets/music.txt."""
+    if not path.is_file():
+        return []
+    tracks: list[dict[str, str]] = []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for block in re.findall(r"(?is)begin\s+track\s*(.*?)end\s+track", text):
+        entry: dict[str, str] = {"file": "", "artist": "", "name": ""}
+        for key in ("file", "artist", "name"):
+            m = re.search(rf"(?im)^\s*{key}\s*=\s*(.+?)\s*$", block)
+            if m:
+                entry[key] = m.group(1)
+        if entry["file"]:
+            tracks.append(entry)
+    return tracks
+
+
+def format_music_track(filename: str, artist: str, name: str) -> str:
+    """Format a single `begin track` block, guaranteeing a .mp3 extension."""
+    fname = filename.strip()
+    if not fname.lower().endswith(".mp3"):
+        fname += ".mp3"
+    return (
+        "begin track\n"
+        f"    file={fname}\n"
+        f"    artist={artist.strip() or 'Unknown Artist'}\n"
+        f"    name={name.strip() or Path(fname).stem}\n"
+        "end track\n"
+    )
+
+
+def add_music_track(game_dir: Path, filename: str, artist: str, name: str) -> bool:
+    """Append a track to assets/music.txt (backing up once to oisbugfix_music.txt.bak).
+    Returns True if added, False if a track with that filename already exists."""
+    music_path = game_dir / "assets" / "music.txt"
+    backup_path = game_dir / "oisbugfix_music.txt.bak"
+    if not music_path.is_file():
+        music_path.parent.mkdir(parents=True, exist_ok=True)
+        music_path.write_text("", encoding="utf-8")
+    elif not backup_path.is_file():
+        shutil.copy2(music_path, backup_path)
+
+    fname = filename.strip()
+    if not fname.lower().endswith(".mp3"):
+        fname += ".mp3"
+    existing = parse_music_txt(music_path)
+    if any(t["file"].lower() == fname.lower() for t in existing):
+        return False
+
+    cur = music_path.read_text(encoding="utf-8", errors="replace")
+    sep = "\n\n" if cur.strip() and not cur.endswith("\n\n") else ("\n" if cur.strip() and not cur.endswith("\n") else "")
+    music_path.write_text(cur + sep + format_music_track(fname, artist, name), encoding="utf-8")
+    return True
+
+
+def remove_music_track(game_dir: Path, filename: str) -> bool:
+    """Remove the matching `begin track` block from assets/music.txt (leaves MP3 on disk)."""
+    music_path = game_dir / "assets" / "music.txt"
+    if not music_path.is_file():
+        return False
+    text = music_path.read_text(encoding="utf-8", errors="replace")
+    removed = False
+
+    def _drop(m: re.Match[str]) -> str:
+        nonlocal removed
+        fm = re.search(r"(?im)^\s*file\s*=\s*(.+?)\s*$", m.group(0))
+        if fm and fm.group(1).strip().lower() == filename.strip().lower():
+            removed = True
+            return ""
+        return m.group(0)
+
+    new_text = re.sub(r"(?is)begin\s+track\s*.*?end\s+track\s*", _drop, text)
+    if removed:
+        music_path.write_text(new_text.strip() + "\n" if new_text.strip() else "", encoding="utf-8")
+    return removed
+
+
+def find_yt_dlp() -> str | None:
+    """Return path to yt-dlp executable if available."""
+    return shutil.which("yt-dlp")
+
+
+def download_youtube_mp3(
+    url: str,
+    game_dir: Path,
+    artist_override: str = "",
+    name_override: str = "",
+) -> list[tuple[str, str, str]]:
+    """Download audio from a YouTube URL as MP3 into assets/ and add to music.txt.
+    Returns list of (filename, artist, name) tuples added."""
+    yt_dlp = find_yt_dlp()
+    if not yt_dlp:
+        raise RuntimeError(
+            "yt-dlp is not installed. Install it (e.g. `pip install yt-dlp` or your package manager) "
+            "along with ffmpeg, or use 'Add Local MP3...' instead."
+        )
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError(
+            "ffmpeg is required to convert YouTube audio to MP3. Please install ffmpeg and try again."
+        )
+
+    assets_dir = game_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    meta_proc = subprocess.run(
+        [yt_dlp, "--dump-json", "--no-warnings", "--ignore-errors", url],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if meta_proc.returncode != 0 and not meta_proc.stdout.strip():
+        raise RuntimeError((meta_proc.stderr or meta_proc.stdout or "Failed to fetch YouTube info").strip())
+
+    added: list[tuple[str, str, str]] = []
+    for line in meta_proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        info = json.loads(line)
+        vid_url = info.get("webpage_url") or url
+        title = (info.get("title") or "Unknown Track").strip()
+        uploader = (info.get("artist") or info.get("uploader") or info.get("channel") or "Unknown Artist").strip()
+        track_name = name_override.strip() or title
+        track_artist = artist_override.strip() or uploader
+        fname = f"{slugify_filename(track_artist)}_-_{slugify_filename(track_name)}.mp3"
+        out_tmpl = str(assets_dir / Path(fname).stem) + ".%(ext)s"
+
+        dl_proc = subprocess.run(
+            [
+                yt_dlp,
+                "--no-playlist",
+                "-x",
+                "--audio-format", "mp3",
+                "--audio-quality", "0",
+                "-o", out_tmpl,
+                vid_url,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if dl_proc.returncode != 0:
+            raise RuntimeError((dl_proc.stderr or dl_proc.stdout or f"Failed to download {title}").strip())
+        if not (assets_dir / fname).is_file():
+            raise RuntimeError(f"Expected MP3 was not created: {fname}")
+
+        add_music_track(game_dir, fname, track_artist, track_name)
+        added.append((fname, track_artist, track_name))
+    if not added:
+        raise RuntimeError("No downloadable tracks found at that URL.")
+    return added
 
 
 def load_changelog_text(max_chars: int = 36000) -> str:
@@ -782,11 +948,13 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
 
             overview_tab = ttk.Frame(tab_host)
             settings_tab = ttk.Frame(tab_host)
+            music_tab = ttk.Frame(tab_host)
             launcher_tab = ttk.Frame(tab_host)
             notes_tab = ttk.Frame(tab_host)
             self._tab_frames = {
                 "overview": overview_tab,
                 "settings": settings_tab,
+                "music": music_tab,
                 "launcher": launcher_tab,
                 "notes": notes_tab,
             }
@@ -795,6 +963,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             for key, label in (
                 ("overview", "Overview & Log"),
                 ("settings", "Game Settings"),
+                ("music", "Music"),
                 ("launcher", "Launcher Settings"),
                 ("notes", "Release Notes"),
             ):
@@ -813,6 +982,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self._select_tab("notes" if self.from_game else "overview")
 
             self._build_settings_tab(settings_tab)
+            self._build_music_tab(music_tab)
             self._build_launcher_settings_tab(launcher_tab)
 
             # Status grid
@@ -1029,6 +1199,228 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             self.mod_var.set("Installed" if info["mod_installed"] else "Not installed")
             self.backup_var.set("Present (ois.exe.original-backup)" if info["backup_exists"] else "Not created yet")
             self._load_game_settings()
+            self._refresh_music_list()
+
+        def _build_music_tab(self, parent: ttk.Frame) -> None:
+            self.music_url_var = tk.StringVar(value="")
+            self.music_artist_var = tk.StringVar(value="")
+            self.music_name_var = tk.StringVar(value="")
+            self.music_status_var = tk.StringVar(value="")
+            self._music_tracks: list[dict[str, str]] = []
+
+            wrap = ttk.Frame(parent)
+            wrap.pack(fill="both", expand=True)
+            wrap.columnconfigure(0, weight=1)
+            wrap.columnconfigure(1, weight=1)
+            wrap.rowconfigure(0, weight=1)
+
+            left = ttk.Frame(wrap, style="Card.TFrame", padding=12)
+            left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+            ttk.Label(left, text="In-Game Playlist (assets/music.txt)", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
+
+            list_frame = tk.Frame(left, bg="#0d1117", highlightbackground=BORDER, highlightthickness=1)
+            list_frame.pack(fill="both", expand=True)
+            scroll = ttk.Scrollbar(list_frame, orient="vertical")
+            self.music_listbox = tk.Listbox(
+                list_frame,
+                bg="#0d1117",
+                fg=FG,
+                selectbackground=ACCENT,
+                selectforeground="#000000",
+                relief="flat",
+                borderwidth=0,
+                highlightthickness=0,
+                font=("Consolas", 9) if platform.system() == "Windows" else ("Monospace", 9),
+                yscrollcommand=scroll.set,
+            )
+            scroll.configure(command=self.music_listbox.yview)
+            self.music_listbox.pack(side="left", fill="both", expand=True)
+            scroll.pack(side="right", fill="y")
+
+            btn_row = tk.Frame(left, bg=CARD)
+            btn_row.pack(fill="x", pady=(8, 0))
+            RoundedButton(btn_row, text="Refresh", command=self._refresh_music_list, bg_parent=CARD, padx=12, height=28).pack(side="left", padx=(0, 6))
+            RoundedButton(btn_row, text="Remove Selected", command=self._remove_selected_music, bg_parent=CARD, padx=12, height=28).pack(side="left", padx=(0, 6))
+            RoundedButton(btn_row, text="Open assets/", command=self._open_assets_folder, bg_parent=CARD, padx=12, height=28).pack(side="right")
+
+            right = ttk.Frame(wrap, style="Card.TFrame", padding=12)
+            right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+            ttk.Label(right, text="Add Custom Music", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
+
+            ttk.Label(right, text="YouTube URL (video or playlist):", style="Muted.TLabel").pack(anchor="w")
+            tk.Entry(
+                right,
+                textvariable=self.music_url_var,
+                bg="#0d1117",
+                fg=FG,
+                insertbackground=FG,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=BORDER,
+            ).pack(fill="x", ipady=4, pady=(2, 8))
+
+            ttk.Label(right, text="Artist (optional override):", style="Muted.TLabel").pack(anchor="w")
+            tk.Entry(
+                right,
+                textvariable=self.music_artist_var,
+                bg="#0d1117",
+                fg=FG,
+                insertbackground=FG,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=BORDER,
+            ).pack(fill="x", ipady=4, pady=(2, 8))
+
+            ttk.Label(right, text="Track Name (optional override):", style="Muted.TLabel").pack(anchor="w")
+            tk.Entry(
+                right,
+                textvariable=self.music_name_var,
+                bg="#0d1117",
+                fg=FG,
+                insertbackground=FG,
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=BORDER,
+            ).pack(fill="x", ipady=4, pady=(2, 10))
+
+            add_row = tk.Frame(right, bg=CARD)
+            add_row.pack(fill="x", pady=(0, 10))
+            self.music_yt_btn = RoundedButton(add_row, text="Add from YouTube", command=self._add_music_from_youtube, bg_parent=CARD, accent=True, padx=14, height=30)
+            self.music_yt_btn.pack(side="left", padx=(0, 8))
+            RoundedButton(add_row, text="Add Local MP3...", command=self._add_local_mp3, bg_parent=CARD, padx=14, height=30).pack(side="left")
+
+            ttk.Label(
+                right,
+                text=(
+                    "Note: YouTube downloads use yt-dlp + ffmpeg if installed on your system.\n"
+                    "Spotify links are DRM-protected and can't be downloaded directly — use a "
+                    "YouTube URL or import a local MP3 instead.\n\n"
+                    "A backup of music.txt is saved to oisbugfix_music.txt.bak before editing "
+                    "(Steam updates can overwrite music.txt, though your MP3s stay in assets/)."
+                ),
+                style="Muted.TLabel",
+                wraplength=360,
+                justify="left",
+            ).pack(anchor="w", pady=(4, 10))
+
+            ttk.Label(right, textvariable=self.music_status_var, style="Card.TLabel", wraplength=360, justify="left").pack(anchor="w")
+
+        def _refresh_music_list(self) -> None:
+            if not hasattr(self, "music_listbox"):
+                return
+            self.music_listbox.delete(0, "end")
+            raw = self.game_dir_var.get().strip()
+            if not raw:
+                self._music_tracks = []
+                return
+            music_path = Path(raw) / "assets" / "music.txt"
+            self._music_tracks = parse_music_txt(music_path)
+            for t in self._music_tracks:
+                self.music_listbox.insert("end", f"{t['name']} — {t['artist']} ({t['file']})")
+
+        def _remove_selected_music(self) -> None:
+            sel = self.music_listbox.curselection()
+            if not sel:
+                self.music_status_var.set("Select a track in the playlist first.")
+                return
+            raw = self.game_dir_var.get().strip()
+            if not raw:
+                return
+            track = self._music_tracks[sel[0]]
+            if remove_music_track(Path(raw), track["file"]):
+                self.music_status_var.set(f"Removed '{track['name']}' from music.txt (MP3 left in assets/).")
+                self._refresh_music_list()
+
+        def _open_assets_folder(self) -> None:
+            raw = self.game_dir_var.get().strip()
+            if not raw:
+                return
+            assets = Path(raw) / "assets"
+            if not assets.is_dir():
+                return
+            if platform.system() == "Windows":
+                os.startfile(str(assets))  # type: ignore[attr-defined]
+            elif platform.system() == "Darwin":
+                subprocess.Popen(["open", str(assets)])
+            else:
+                subprocess.Popen(["xdg-open", str(assets)])
+
+        def _add_local_mp3(self) -> None:
+            raw = self.game_dir_var.get().strip()
+            if not raw or not (Path(raw) / "assets").is_dir():
+                self.music_status_var.set("Select a valid game directory first.")
+                return
+            game_dir = Path(raw)
+            path_str = filedialog.askopenfilename(
+                title="Select MP3 file",
+                filetypes=[("MP3 audio", "*.mp3"), ("All files", "*.*")],
+            )
+            if not path_str:
+                return
+            src = Path(path_str)
+            if src.suffix.lower() != ".mp3":
+                self.music_status_var.set("Please choose a .mp3 file.")
+                return
+            stem = src.stem
+            guessed_artist, guessed_name = ("Unknown Artist", stem)
+            if " - " in stem:
+                guessed_artist, guessed_name = [p.strip() for p in stem.split(" - ", 1)]
+            artist = self.music_artist_var.get().strip() or guessed_artist
+            name = self.music_name_var.get().strip() or guessed_name
+            fname = f"{slugify_filename(artist)}_-_{slugify_filename(name)}.mp3"
+            dst = game_dir / "assets" / fname
+            if src.resolve() != dst.resolve():
+                shutil.copy2(src, dst)
+            if add_music_track(game_dir, fname, artist, name):
+                self.music_status_var.set(f"Added '{name}' by {artist} ({fname}).")
+            else:
+                self.music_status_var.set(f"'{fname}' is already in music.txt.")
+            self._refresh_music_list()
+
+        def _add_music_from_youtube(self) -> None:
+            raw = self.game_dir_var.get().strip()
+            url = self.music_url_var.get().strip()
+            if not raw or not (Path(raw) / "assets").is_dir():
+                self.music_status_var.set("Select a valid game directory first.")
+                return
+            if not url:
+                self.music_status_var.set("Paste a YouTube video or playlist URL first.")
+                return
+            if "spotify.com" in url.lower():
+                self.music_status_var.set(
+                    "Spotify links are DRM-protected and can't be downloaded directly. "
+                    "Use a YouTube URL or 'Add Local MP3...' instead."
+                )
+                return
+
+            game_dir = Path(raw)
+            artist = self.music_artist_var.get().strip()
+            name = self.music_name_var.get().strip()
+            self.music_yt_btn.configure(state="disabled")
+            self.music_status_var.set("Fetching info & converting audio to MP3…")
+
+            def worker() -> None:
+                try:
+                    added = download_youtube_mp3(url, game_dir, artist, name)
+                except Exception as exc:
+                    msg = str(exc)
+                    self.root.after(0, lambda m=msg: self._on_music_done(None, m))
+                    return
+                self.root.after(0, lambda a=added: self._on_music_done(a, None))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _on_music_done(self, added: list[tuple[str, str, str]] | None, error: str | None) -> None:
+            self.music_yt_btn.configure(state="normal")
+            if error:
+                self.music_status_var.set(f"Error: {error}")
+                self._append_log(f"[music] Error: {error}\n")
+                return
+            assert added is not None
+            self.music_status_var.set(f"Added {len(added)} track(s) to assets/music.txt.")
+            for fname, artist, name in added:
+                self._append_log(f"[music] Added '{name}' by {artist} ({fname})\n")
+            self._refresh_music_list()
 
         def _build_settings_tab(self, parent: ttk.Frame) -> None:
             self.cfg_status_var = tk.StringVar(value="")
