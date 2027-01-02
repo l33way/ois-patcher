@@ -3996,6 +3996,9 @@ def fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor):
     s += bytes.fromhex("8B08")                      # mov ecx, [eax] (SensorModule*)
     s += bytes.fromhex("85C9")                      # test ecx, ecx
     je_done_3 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("8B490C")                    # mov ecx, [ecx+0x0c] (SensorComponentContainer*)
+    s += bytes.fromhex("85C9")                      # test ecx, ecx
+    je_done_3b = len(s); s += bytes.fromhex("7400")
     s += b"\xE8" + struct.pack("<i", GET_EFF_FN - (stub_va + len(s) + 5))
     s += bytes.fromhex("F30F2AC0")                  # cvtsi2ss xmm0, eax
     s += bytes.fromhex("B80000C842")                # mov eax, 100.0f
@@ -4029,6 +4032,7 @@ def fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor):
     s[je_done_1 + 1] = done_pos - (je_done_1 + 2)
     s[je_done_2 + 1] = done_pos - (je_done_2 + 2)
     s[je_done_3 + 1] = done_pos - (je_done_3 + 2)
+    s[je_done_3b + 1] = done_pos - (je_done_3b + 2)
     s[je_done_4 + 1] = done_pos - (je_done_4 + 2)
     s[jl_done_5 + 1] = done_pos - (jl_done_5 + 2)
 
