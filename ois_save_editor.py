@@ -180,6 +180,78 @@ def build_lab_lookups(lab: dict[str, Any]) -> tuple[dict[str, str], dict[int, st
     return mod_names, comp_names, hull_choices
 
 
+def load_game_catalog(assets_dir: Path) -> tuple[dict[str, str], dict[str, list[str]], dict[int, str], dict[int, str]]:
+    """Parse real module/component info straight from the game's assets/ folder.
+
+    Returns (mod_names, mod_slots, comp_names, comp_types):
+      - mod_names:  mod_id -> "MkIV [Akimov] (generator)"
+      - mod_slots:  mod_id -> ["roaut", "roaut", ...] (exact slot count & type)
+      - comp_names: comp_id -> "HN-4 [ConnexT] (hapnode)"
+      - comp_types: comp_id -> "hapnode"
+    """
+    mod_names: dict[str, str] = {}
+    mod_slots: dict[str, list[str]] = {}
+    comp_names: dict[int, str] = {}
+    comp_types: dict[int, str] = {}
+    if not assets_dir.is_dir():
+        return mod_names, mod_slots, comp_names, comp_types
+
+    # 1) Components
+    comp_file = assets_dir / "components.txt"
+    if comp_file.is_file():
+        text = comp_file.read_text(encoding="utf-8", errors="replace")
+        for blk in re.findall(r"(?is)begin\s+component\s*(.*?)end\s+component", text):
+            mi = re.search(r"(?im)^\s*id\s*=\s*(\d+)", blk)
+            mn = re.search(r"(?im)^\s*name\s*=\s*(.+?)\s*$", blk)
+            mm = re.search(r"(?im)^\s*manufacturer\s*=\s*(.+?)\s*$", blk)
+            mc = re.search(r"(?im)^\s*classtype\s*=\s*(\S+)", blk)
+            if not mi:
+                continue
+            cid = int(mi.group(1))
+            nm = mn.group(1) if mn else f"Part {cid}"
+            mfr = f" [{mm.group(1)}]" if mm else ""
+            ct = mc.group(1).lower() if mc else ""
+            comp_types[cid] = ct
+            comp_names[cid] = f"{nm}{mfr}" + (f" ({ct})" if ct else "")
+
+    # 2) Component interfaces (slot counts + slot types per module id)
+    if_slots: dict[str, list[str]] = {}
+    if_file = assets_dir / "compinterfaces.txt"
+    if if_file.is_file():
+        text = if_file.read_text(encoding="utf-8", errors="replace")
+        for blk in re.findall(r"(?is)begin\s+componentinterface\s*(.*?)end\s+componentinterface", text):
+            mi = re.search(r"(?im)^\s*id\s*=\s*(\S+)", blk)
+            if not mi:
+                continue
+            slots = [m.group(1).lower() for m in re.finditer(r"(?im)^\s*componentslot\s*=\s*([a-zA-Z0-9_]+)", blk)]
+            if_slots[mi.group(1).lower()] = slots
+
+    # 3) Modules
+    for mf in sorted(assets_dir.glob("modules_*.txt")):
+        text = mf.read_text(encoding="utf-8", errors="replace")
+        for blk in re.findall(r"(?is)begin\s+module\s*(.*?)end\s+module", text):
+            mi = re.search(r"(?im)^\s*id\s*=\s*(\S+)", blk)
+            if not mi:
+                continue
+            mid = mi.group(1).lower()
+            mn = re.search(r"(?im)^\s*name\s*=\s*(.+?)\s*$", blk)
+            mm = re.search(r"(?im)^\s*manufacturer\s*=\s*(.+?)\s*$", blk)
+            mt = re.search(r"(?im)^\s*type\s*=\s*(\S+)", blk)
+            nm = mn.group(1) if mn else mid
+            mfr = f" [{mm.group(1)}]" if mm else ""
+            tp = f" ({mt.group(1)})" if mt else ""
+            mod_names[mid] = f"{nm}{mfr}{tp}"
+            if mid in if_slots:
+                mod_slots[mid] = if_slots[mid]
+            else:
+                # Fallback: infer slot count from first configuration= line
+                mc = re.search(r"(?im)^\s*configuration\s*=\s*[^,]+,(.+)$", blk)
+                if mc:
+                    mod_slots[mid] = [""] * len([x for x in mc.group(1).split(",") if x.strip()])
+
+    return mod_names, mod_slots, comp_names, comp_types
+
+
 # ---------------------------------------------------------------------------
 # Binary save parser & lossless writer (version 12 / 1.0.x)
 # ---------------------------------------------------------------------------
@@ -512,9 +584,13 @@ def run_gui(initial_file: Path | None = None) -> int:
             self.sv: SaveData | None = None
             self.lab: dict[str, Any] = load_fitting_lab_data()
             self.mod_names, self.comp_names, self.hull_choices = build_lab_lookups(self.lab)
+            self.mod_slots: dict[str, list[str]] = {}
+            self.comp_types: dict[int, str] = {}
             self._selected_mod_idx: int | None = None
             self._slot_widgets: list[tuple[tk.StringVar, tk.StringVar]] = []
+            self._slot_labels: list[Any] = []
             self._slot_combos: list[Any] = []
+            self._slot_row_widgets: list[tuple[Any, ...]] = []
             self._filtered_flags: list[str] = []
             self._all_game_flags: list[str] = []
             self._filtered_game_flags: list[str] = []
@@ -706,14 +782,19 @@ def run_gui(initial_file: Path | None = None) -> int:
             self._comp_values = comp_values
 
             for i in range(20):
-                ttk.Label(self.slots_frame, text=f"Slot {i:02d}:", style="Muted.TLabel").grid(row=i, column=0, sticky="w", padx=(0, 6), pady=2)
+                lbl = ttk.Label(self.slots_frame, text=f"Slot {i:02d}:", style="Muted.TLabel", width=22)
+                lbl.grid(row=i, column=0, sticky="w", padx=(0, 6), pady=2)
                 cvar = tk.StringVar(value="-1 — (empty)")
                 hvar = tk.StringVar(value="100.0")
-                cb = ttk.Combobox(self.slots_frame, textvariable=cvar, values=comp_values, width=36)
+                cb = ttk.Combobox(self.slots_frame, textvariable=cvar, values=comp_values, width=42)
                 cb.grid(row=i, column=1, sticky="w", padx=(0, 8), pady=2)
+                ent = self._entry(self.slots_frame, hvar, 7)
+                ent.grid(row=i, column=2, sticky="w", pady=2)
+                pct = ttk.Label(self.slots_frame, text="%", style="Muted.TLabel")
+                pct.grid(row=i, column=3, sticky="w", padx=(2, 0))
+                self._slot_labels.append(lbl)
                 self._slot_combos.append(cb)
-                self._entry(self.slots_frame, hvar, 7).grid(row=i, column=2, sticky="w", pady=2)
-                ttk.Label(self.slots_frame, text="%", style="Muted.TLabel").grid(row=i, column=3, sticky="w", padx=(2, 0))
+                self._slot_row_widgets.append((lbl, cb, ent, pct))
                 self._slot_widgets.append((cvar, hvar))
 
         def _build_flags_tab(self) -> None:
@@ -855,11 +936,12 @@ def run_gui(initial_file: Path | None = None) -> int:
             match = next((f"{h} — {n}" for h, n in self.hull_choices if h == hull_id), hull_id)
             self.v_hull.set(match)
             self._refresh_hull_label()
+            self._load_game_catalog()
             self._refresh_modules()
             self._refresh_flags()
             if not self._all_game_flags:
                 self._auto_scan_game_flags()
-            self.status_var.set(f"Loaded {path.name} ({len(sv.modules)} modules, {len(sv.flags)} flags).")
+            self.status_var.set(f"Loaded {path.name} ({len(sv.modules)} modules, {len(sv.flags)} flags, {len(self.comp_names)} parts).")
 
         def _collect_general(self) -> None:
             if not self.sv:
@@ -907,13 +989,32 @@ def run_gui(initial_file: Path | None = None) -> int:
             self._on_mod_select()
             self.status_var.set("All installed components repaired to 100%.")
 
+        def _load_game_catalog(self) -> None:
+            assets = self._guess_assets_dir()
+            if not assets:
+                return
+            mnames, mslots, cnames, ctypes = load_game_catalog(assets)
+            if mnames:
+                self.mod_names.update(mnames)
+            if mslots:
+                self.mod_slots = mslots
+            if cnames:
+                self.comp_names.update(cnames)
+            if ctypes:
+                self.comp_types = ctypes
+            self._comp_values = ["-1 — (empty)"] + [
+                f"{cid} — {self.comp_names[cid]}" for cid in sorted(self.comp_names)
+            ]
+
         def _refresh_modules(self) -> None:
             self.mod_list.delete(0, "end")
             if not self.sv:
                 return
             for m in self.sv.modules:
-                label = self.mod_names.get(m.mod_id, m.mod_id)
-                self.mod_list.insert("end", f"{label}  [{'ON' if m.on else 'OFF'}]")
+                label = self.mod_names.get(m.mod_id.lower(), m.mod_id)
+                slot_n = len(self.mod_slots.get(m.mod_id.lower(), []))
+                slot_tag = f" ({slot_n} slots)" if slot_n else ""
+                self.mod_list.insert("end", f"{label}{slot_tag}  [{'ON' if m.on else 'OFF'}]")
 
         def _on_mod_select(self) -> None:
             if not self.sv:
@@ -924,15 +1025,50 @@ def run_gui(initial_file: Path | None = None) -> int:
             idx = sel[0]
             self._selected_mod_idx = idx
             m = self.sv.modules[idx]
-            self.mod_hdr_var.set(self.mod_names.get(m.mod_id, m.mod_id))
+            mid = m.mod_id.lower()
+            slot_types = self.mod_slots.get(mid, [])
+            # Show exact slot count if known; otherwise show up to last populated slot (min 1)
+            if slot_types:
+                visible_count = len(slot_types)
+            else:
+                last_used = max((i for i, (cid, _hp) in enumerate(m.comps) if cid >= 0), default=0)
+                visible_count = min(20, max(last_used + 1, 1))
+
+            hdr_name = self.mod_names.get(mid, m.mod_id)
+            self.mod_hdr_var.set(f"{hdr_name} — {visible_count} slot(s)")
             for i, (cvar, hvar) in enumerate(self._slot_widgets):
-                cid, hp = m.comps[i]
-                if cid < 0:
-                    cvar.set("-1 — (empty)")
-                    hvar.set("0.0")
+                lbl, cb, ent, pct = self._slot_row_widgets[i]
+                if i < visible_count:
+                    stype = slot_types[i] if i < len(slot_types) else ""
+                    lbl.configure(text=f"Slot {i:02d} ({stype}):" if stype else f"Slot {i:02d}:")
+                    if stype and self.comp_types:
+                        opts = ["-1 — (empty)"] + [
+                            f"{cid} — {self.comp_names[cid]}"
+                            for cid in sorted(self.comp_names)
+                            if self.comp_types.get(cid) == stype
+                        ]
+                        cur_cid = m.comps[i][0]
+                        if cur_cid >= 0 and self.comp_types.get(cur_cid) != stype:
+                            opts.append(f"{cur_cid} — {self.comp_names.get(cur_cid, f'Part {cur_cid}')}")
+                        cb.configure(values=opts)
+                    else:
+                        cb.configure(values=self._comp_values)
+                    cid, hp = m.comps[i]
+                    if cid < 0:
+                        cvar.set("-1 — (empty)")
+                        hvar.set("0.0")
+                    else:
+                        cvar.set(f"{cid} — {self.comp_names.get(cid, f'Part {cid}')}")
+                        hvar.set(f"{hp:.1f}")
+                    lbl.grid()
+                    cb.grid()
+                    ent.grid()
+                    pct.grid()
                 else:
-                    cvar.set(f"{cid} — {self.comp_names.get(cid, f'Part {cid}')}")
-                    hvar.set(f"{hp:.1f}")
+                    lbl.grid_remove()
+                    cb.grid_remove()
+                    ent.grid_remove()
+                    pct.grid_remove()
 
         def _apply_slot_edits(self) -> None:
             if not self.sv or self._selected_mod_idx is None:
