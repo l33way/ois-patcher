@@ -39,7 +39,7 @@ FITTING_LAB_DATA_URL = (
 
 STARTER_HULLS = [
     ("remora", "Utopia Engineering Remora UTL"),
-    ("ceres1", "Ceres MkIII FRT"),
+    ("ceres", "Ceres MkIII FRT"),
     ("enceladus", "Enceladus-class CRV"),
 ]
 
