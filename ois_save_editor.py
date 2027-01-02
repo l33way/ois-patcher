@@ -291,12 +291,14 @@ def load_game_catalog(
             elif cfgs:
                 mod_slots[mid] = [""] * len(next(iter(cfgs.values())))
 
-    # Friendly aliases for ois-patcher renamed LADAR IDs if not loaded from mod_dir
-    for alias, orig in (("mkxladrt", "mkx-ladar-a-t"), ("mkxladr2", "mkx-ladar-a-2")):
+    # Friendly aliases for ois-patcher renamed LADAR IDs (always copy real slot types!)
+    for alias, orig in (("mkxladrt", "mkxladarat"), ("mkxladr2", "mkxladara2")):
         if alias not in mod_names and orig in mod_names:
             mod_names[alias] = mod_names[orig]
-        if alias not in mod_slots and orig in mod_slots:
-            mod_slots[alias] = mod_slots[orig]
+        if (alias not in mod_slots or not any(mod_slots[alias])) and orig in if_slots:
+            mod_slots[alias] = list(if_slots[orig])
+        elif (alias not in mod_slots or not any(mod_slots[alias])) and orig in mod_slots:
+            mod_slots[alias] = list(mod_slots[orig])
         if alias not in mod_configs and orig in mod_configs:
             mod_configs[alias] = mod_configs[orig]
 
@@ -314,7 +316,7 @@ def pick_best_part_for_slot(
     if not candidates:
         return -1
     if preset == "efficiency":
-        return max(candidates, key=lambda c: (comp_stats[c]["eff"], -comp_stats[c]["em"], -comp_stats[c]["pwr"]))
+        return max(candidates, key=lambda c: (comp_stats[c]["eff"], comp_stats[c]["sturd"], -comp_stats[c]["em"], -comp_stats[c]["pwr"]))
     if preset == "stealth":
         return min(candidates, key=lambda c: (comp_stats[c]["em"], comp_stats[c]["pwr"], -comp_stats[c]["eff"]))
     if preset == "lowpower":
@@ -842,7 +844,7 @@ def run_gui(initial_file: Path | None = None) -> int:
             ttk.Button(hdr, text="Apply Slot Edits", command=self._apply_slot_edits).pack(side="right", padx=6)
 
             preset_bar = tk.Frame(right, bg=CARD)
-            preset_bar.pack(fill="x", pady=(0, 8))
+            preset_bar.pack(fill="x", pady=(0, 4))
             ttk.Label(preset_bar, text="Auto-Fit:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
             for lbl, key in (
                 ("Max Efficiency", "efficiency"),
@@ -856,10 +858,12 @@ def run_gui(initial_file: Path | None = None) -> int:
                     text=lbl,
                     command=lambda k=key: self._apply_preset(k),
                 ).pack(side="left", padx=2)
+            scope_bar = tk.Frame(right, bg=CARD)
+            scope_bar.pack(fill="x", pady=(0, 6))
             self.preset_all_var = tk.BooleanVar(value=False)
             tk.Checkbutton(
-                preset_bar,
-                text="All modules",
+                scope_bar,
+                text="Apply Auto-Fit to all modules",
                 variable=self.preset_all_var,
                 bg=CARD,
                 fg=FG,
@@ -867,7 +871,7 @@ def run_gui(initial_file: Path | None = None) -> int:
                 activebackground=CARD,
                 activeforeground=FG,
                 highlightthickness=0,
-            ).pack(side="right", padx=(6, 0))
+            ).pack(side="left")
 
             canvas = tk.Canvas(right, bg=CARD, highlightthickness=0)
             sb = ttk.Scrollbar(right, orient="vertical", command=canvas.yview)
