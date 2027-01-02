@@ -3914,6 +3914,245 @@ def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
     return cave_cursor + len(blob)
 
 
+# ============================================================
+# Fix: hide RCTR active/inactive on unidentified (?) Nav Map contacts unless
+# sensors have detected reactor activity (so ghosts don't leak via RCTR: unknown).
+#
+# In the Nav Map info panel (0x4f7c71), RCTR defaults to "`$unknown" and then
+# checks realObject->shipData->isModuleActive(REACTOR).  Because sensor ghosts
+# have realObject == NULL, they always show "unknown", while real ships leak
+# "active"/"inactive" even before identification.  Keep "unknown" while
+# analysisTimeRemaining ([entry+0x118]) > 0 unless REAC ([entry+0x10f]) is lit.
+# Client only.
+# ============================================================
+
+
+def fix_navmap_rctr_unknown_for_unidentified(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Nav Map: unidentified (?) contacts show RCTR unknown unless sensors detect reactor"
+    SITE = 0x004F7C71               # mov eax, [edi+0x130] (6 bytes)
+    UNKNOWN_TARGET = 0x004F7CC3
+    if verify_site(data, pe, SITE, bytes.fromhex("8B8730010000"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("F30F108718010000")          # movss xmm0, [edi+0x118]
+    s += bytes.fromhex("0F57C9")                    # xorps xmm1, xmm1
+    s += bytes.fromhex("0F2FC1")                    # comiss xmm0, xmm1
+    jbe_normal = len(s); s += bytes.fromhex("7600") # jbe .normal
+    s += bytes.fromhex("80BF0F01000000")            # cmp byte [edi+0x10f], 0
+    jne_normal = len(s); s += bytes.fromhex("7500") # jne .normal
+    s += b"\xE9" + struct.pack("<i", UNKNOWN_TARGET - (stub_va + len(s) + 5))
+
+    normal_pos = len(s)
+    s += bytes.fromhex("8B8730010000")              # mov eax, [edi+0x130]
+    s += b"\xE9" + struct.pack("<i", (SITE + 6) - (stub_va + len(s) + 5))
+
+    s[jbe_normal + 1] = normal_pos - (jbe_normal + 2)
+    s[jne_normal + 1] = normal_pos - (jne_normal + 2)
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 6] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: scale sensor ghost spawn distance to the player's actual sensor range.
+#
+# Vanilla spawns ghosts at a hardcoded 8d10 + 35 Gm (43..115 Gm, avg 79 Gm),
+# which is far closer than typical real-ship detection range (~200..350 Gm) and
+# makes ghosts trivially obvious.  Multiply (8d10 + 35) by
+# 3.0 * sensorquality * (efficiency / 100.0), floored at 43 Gm so damaged
+# sensors never spawn ghosts inside the ship.  Client only.
+# ============================================================
+
+
+def fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Sensor ghosts scale spawn distance to player's sensor range"
+    SITE = 0x00515689               # add edi, 0x23; cvtdq2ps xmm1,xmm1; movd xmm2,edi; cvtdq2ps xmm2,xmm2
+    GET_EFF_FN = 0x00437E40
+    EXPECT = bytes.fromhex("83C7230F5BC9660F6ED70F5BD2")
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("83C723")                    # add edi, 35
+    s += bytes.fromhex("505152")                    # push eax, ecx, edx
+    s += bytes.fromhex("8B458C")                    # mov eax, [ebp-0x74] (Ship*)
+    s += bytes.fromhex("85C0")                      # test eax, eax
+    je_done_1 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("8B4040")                    # mov eax, [eax+0x40] (ShipData*)
+    s += bytes.fromhex("85C0")                      # test eax, eax
+    je_done_2 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("8B08")                      # mov ecx, [eax] (SensorModule*)
+    s += bytes.fromhex("85C9")                      # test ecx, ecx
+    je_done_3 = len(s); s += bytes.fromhex("7400")
+    s += b"\xE8" + struct.pack("<i", GET_EFF_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("F30F2AC0")                  # cvtsi2ss xmm0, eax
+    s += bytes.fromhex("B80000C842")                # mov eax, 100.0f
+    s += bytes.fromhex("660F6ED0")                  # movd xmm2, eax
+    s += bytes.fromhex("F30F5EC2")                  # divss xmm0, xmm2
+    s += bytes.fromhex("8B458C")                    # mov eax, [ebp-0x74]
+    s += bytes.fromhex("8B4040")                    # mov eax, [eax+0x40]
+    s += bytes.fromhex("8B00")                      # mov eax, [eax]
+    s += bytes.fromhex("8B4008")                    # mov eax, [eax+0x08] (SensorClass*)
+    s += bytes.fromhex("85C0")                      # test eax, eax
+    je_done_4 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("F30F5980E4000000")          # mulss xmm0, [eax+0xe4] (sensorquality)
+    s += bytes.fromhex("B800004040")                # mov eax, 3.0f
+    s += bytes.fromhex("660F6ED0")                  # movd xmm2, eax
+    s += bytes.fromhex("F30F59C2")                  # mulss xmm0, xmm2
+    s += bytes.fromhex("F30F2AD7")                  # cvtsi2ss xmm2, edi
+    s += bytes.fromhex("F30F59D0")                  # mulss xmm2, xmm0
+    s += bytes.fromhex("F30F2CC2")                  # cvttss2si eax, xmm2
+    s += bytes.fromhex("83F82B")                    # cmp eax, 43
+    jl_done_5 = len(s); s += bytes.fromhex("7C00")
+    s += bytes.fromhex("8BF8")                      # mov edi, eax
+
+    done_pos = len(s)
+    s += bytes.fromhex("5A5958")                    # pop edx, ecx, eax
+    s += bytes.fromhex("660F6E4DD4")                # movd xmm1, [ebp-0x2c] (reload bearing)
+    s += bytes.fromhex("0F5BC9")                    # cvtdq2ps xmm1, xmm1
+    s += bytes.fromhex("660F6ED7")                  # movd xmm2, edi
+    s += bytes.fromhex("0F5BD2")                    # cvtdq2ps xmm2, xmm2
+    s += b"\xE9" + struct.pack("<i", (SITE + len(EXPECT)) - (stub_va + len(s) + 5))
+
+    s[je_done_1 + 1] = done_pos - (je_done_1 + 2)
+    s[je_done_2 + 1] = done_pos - (je_done_2 + 2)
+    s[je_done_3 + 1] = done_pos - (je_done_3 + 2)
+    s[je_done_4 + 1] = done_pos - (je_done_4 + 2)
+    s[jl_done_5 + 1] = done_pos - (jl_done_5 + 2)
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: scale module boot-screen line progress to effective boottime so all
+# boot lines always finish playing before the module comes online.
+#
+# In the module update loop (0x4af070), vanilla computes bootPct ([ebx+0x28])
+# from the *unmodified* boottime ([moduleClass+0x8c]), then computes the real
+# effective boottime (xmm2) scaled by getBootMultiplier (0x4ae5a0) for module
+# types 3 and 7 (with an extra 0.5x for type 7).  As a result, modules finish
+# booting while the boot screen is only ~20-50% through its lines.
+# Compute effectiveBoottime first and use it for bootPct without changing how
+# long booting actually takes.  Client only.
+# ============================================================
+
+
+def fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Module boot screens scale line speed to effective boot time"
+    SITE = 0x004AF070               # movd xmm0, [ecx+0x8c] ... up to 0x4af0e5
+    CONT_VA = 0x004AF0E5            # movss xmm0, [ebx+0x24]; comiss xmm0, xmm2
+    MULT_FN = 0x004AE5A0
+    EXPECT = bytes.fromhex("660F6E818C0000000F5BC0F30F5EC8")
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("660F6E918C000000")          # movd xmm2, [ecx+0x8c]
+    s += bytes.fromhex("0F5BD2")                    # cvtdq2ps xmm2, xmm2
+    s += bytes.fromhex("8B4104")                    # mov eax, [ecx+0x04] (module type)
+    s += bytes.fromhex("83F803")                    # cmp eax, 3
+    jne_chk7 = len(s); s += bytes.fromhex("7500")   # jne .chk7
+    s += bytes.fromhex("8BCB")                      # mov ecx, ebx
+    s += b"\xE8" + struct.pack("<i", MULT_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8B4308")                    # mov eax, [ebx+0x08]
+    s += bytes.fromhex("0F28D0")                    # movaps xmm2, xmm0
+    s += bytes.fromhex("660F6E888C000000")          # movd xmm1, [eax+0x8c]
+    s += bytes.fromhex("0F5BC9")                    # cvtdq2ps xmm1, xmm1
+    s += bytes.fromhex("F30F59D1")                  # mulss xmm2, xmm1
+    jmp_calc_1 = len(s); s += bytes.fromhex("EB00") # jmp .calc_pct
+
+    chk7_pos = len(s)
+    s += bytes.fromhex("83F807")                    # cmp eax, 7
+    jne_calc_2 = len(s); s += bytes.fromhex("7500") # jne .calc_pct
+    s += bytes.fromhex("8BCB")                      # mov ecx, ebx
+    s += b"\xE8" + struct.pack("<i", MULT_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8B4308")                    # mov eax, [ebx+0x08]
+    s += bytes.fromhex("BA0000003F")                # mov edx, 0.5f
+    s += bytes.fromhex("660F6ECA")                  # movd xmm1, edx
+    s += bytes.fromhex("F30F59C1")                  # mulss xmm0, xmm1
+    s += bytes.fromhex("660F6E908C000000")          # movd xmm2, [eax+0x8c]
+    s += bytes.fromhex("0F5BD2")                    # cvtdq2ps xmm2, xmm2
+    s += bytes.fromhex("F30F59D0")                  # mulss xmm2, xmm0
+
+    calc_pos = len(s)
+    s += bytes.fromhex("0F57C0")                    # xorps xmm0, xmm0
+    s += bytes.fromhex("0F2FD0")                    # comiss xmm2, xmm0
+    jbe_done = len(s); s += bytes.fromhex("7600")   # jbe .done
+    s += bytes.fromhex("F30F104B24")                # movss xmm1, [ebx+0x24]
+    s += bytes.fromhex("F30F5ECA")                  # divss xmm1, xmm2
+    s += bytes.fromhex("B80000C842")                # mov eax, 100.0f
+    s += bytes.fromhex("660F6EC0")                  # movd xmm0, eax
+    s += bytes.fromhex("F30F59C8")                  # mulss xmm1, xmm0
+    s += bytes.fromhex("F30F2CC1")                  # cvttss2si eax, xmm1
+    s += bytes.fromhex("894328")                    # mov [ebx+0x28], eax
+
+    done_pos = len(s)
+    s += b"\xE9" + struct.pack("<i", CONT_VA - (stub_va + len(s) + 5))
+
+    s[jne_chk7 + 1] = chk7_pos - (jne_chk7 + 2)
+    s[jmp_calc_1 + 1] = calc_pos - (jmp_calc_1 + 2)
+    s[jne_calc_2 + 1] = calc_pos - (jne_calc_2 + 2)
+    s[jbe_done + 1] = done_pos - (jbe_done + 2)
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: Aug-Dec month lengths in the calendar table (10/30 -> 11/01 bug).
+#
+# Both ois.exe (0x5e00e4) and ois_server.exe (0x5de00c) ship with:
+#   [31, 28, 31, 30, 31, 30, 31, 30, 31, 30, 31, 30]
+# alternating 31/30 all the way through December instead of giving August 31
+# days, so Aug/Oct/Dec have 30 days and Sep/Nov have 31 days.
+# Replace with [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].
+# Client + server.
+# ============================================================
+
+
+def fix_month_days_table(data, pe, server=False):
+    label = "Calendar month lengths (Aug-Dec fixed: 31/30/31/30/31)" + (" (server)" if server else "")
+    TABLE_VA = 0x005DE00C if server else 0x005E00E4
+    OLD = b"".join(struct.pack("<I", x) for x in (31, 28, 31, 30, 31, 30, 31, 30, 31, 30, 31, 30))
+    NEW = b"".join(struct.pack("<I", x) for x in (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31))
+    off = verify_site(data, pe, TABLE_VA, OLD, label)
+    if off is None:
+        (SERVER_FIXES_SKIPPED if server else FIXES_SKIPPED).append(label)
+        return
+    data[off:off + len(NEW)] = NEW
+    print(f"  [OK] {label}")
+    (SERVER_FIXES_APPLIED if server else FIXES_APPLIED).append(label)
+
+
 def fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor):
     """When config displayRes is invalid, fall back to 1280x720 (or largest mode) instead of 320x200."""
     label = "Invalid resolution fallback: 1280x720 (or largest mode) instead of 320x200"
@@ -4205,6 +4444,7 @@ def patch_server_exe(exe_path):
     cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
 
     # --- PLUGIN HOOK (the user already chose variants in begin_run) ---
+    fix_month_days_table(data, pe, server=True)
     cave_cursor = _plugin_call("apply_exe_fixes", data, pe, ptch_va, ptch_off, cave_cursor,
                                server=True, default=cave_cursor)
     # -------------------
@@ -5644,6 +5884,10 @@ def main():
     cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_navmap_rctr_unknown_for_unidentified(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor)
+    fix_month_days_table(data, pe, server=False)
 
     # --- PLUGIN HOOK ---
     if gog:

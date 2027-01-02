@@ -190,7 +190,12 @@ NATIVE = ["fix_burnvector_travelstate", "fix_burnvector_singularity", "fix_allst
 
 # Client fixes added after the port was made. Their Steam addresses are not known to be right for GOG, so on GOG they are
 # skipped (label shown in the summary) instead of being applied blind.
-UNPORTED: dict[str, str] = {}
+UNPORTED: dict[str, str] = {
+    "fix_navmap_rctr_unknown_for_unidentified": "Nav Map: unidentified (?) contacts show RCTR unknown unless sensors detect reactor",
+    "fix_sensor_ghost_range": "Sensor ghosts scale spawn distance to player's sensor range",
+    "fix_boot_screen_progress_scale": "Module boot screens scale line speed to effective boot time",
+    "fix_month_days_table": "Calendar month lengths (Aug-Dec fixed: 31/30/31/30/31)",
+}
 
 LO, HI = 0x401000, 0x700000
 REVERSE = {v: k for k, v in MAP.items()}
