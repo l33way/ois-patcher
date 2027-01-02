@@ -30,6 +30,7 @@ confirmed them in a live game yet.
 | "Quit to Menu" or "Quit to OS" froze or did nothing when you were a LAN client | The client was never disconnected | Disconnects first | 0.3.6 |
 | Crash in `enceladus_power` room when rebuilding console top bars | `RoomObject::resetTopBars` dereferenced a null tab screen pointer | Added null-screen guard | 0.4.3 |
 | Crash in screen refresh (`0x005302AD`, called from `0x00556BA8`) | `[edx+0xd0]` / `[ecx+0x224]` dereferenced without null checks | Added null guard skipping the UI refresh | 0.4.3 |
+| Crash entering the Engine Room on `ceres` (`otherships.txt`) and several variant hulls (`ventarii.txt`, `arakaki.txt`, `harriswilson.txt`) | `engineeringunderlay=` included `EngineOverlay_`/`.png`, making the game load `EngineOverlay_EngineOverlay_Ceres.png.png` | Changed all 10 entries to bare ship names (`Ceres`, `Proxima`, `Enceladus`) matching `playableships.txt` | 0.4.3 |
 | Game failed to launch with FMOD 2.02+ DLLs (`OIS-Update` 1.3+) | `FMOD_System_Create` expected the older FMOD 1.x header version | Added runtime-detecting FMOD 2.02+ headerversion shim | 0.4.3 |
 
 ## Autopilot and flight

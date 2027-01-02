@@ -756,6 +756,25 @@ FIXES = {
     "wsc_ships.txt": [
         (1, "req=!wsc_timeup\n", "req=!wsc_timeup\n    req=!has_destroyed_xc-772\n"),
     ],
+    # Entering the Engine Room on ships with full filename values in engineeringunderlay=
+    # caused ois.exe to load "EngineOverlay_<value>.png" (e.g.
+    # EngineOverlay_EngineOverlay_Ceres.png.png) and crash. Use bare ship names matching
+    # playableships.txt.
+    "otherships.txt": [
+        (1, "engineeringunderlay=EngineOverlay_Ceres.png", "engineeringunderlay=Ceres"),
+    ],
+    "ventarii.txt": [
+        (1, "engineeringunderlay=EngineOverlay_Ceres.png", "engineeringunderlay=Ceres"),
+        (1, "engineeringunderlay=EngineOverlay_Proxima.png", "engineeringunderlay=Proxima"),
+        (1, "engineeringunderlay=EngineOverlay_Enceladus.png", "engineeringunderlay=Enceladus"),
+        (3, "engineeringunderlay=Ceres_EngineOverlay.png", "engineeringunderlay=Ceres"),
+    ],
+    "arakaki.txt": [
+        (1, "engineeringunderlay=Ceres_EngineOverlay.png", "engineeringunderlay=Ceres"),
+    ],
+    "harriswilson.txt": [
+        (2, "engineeringunderlay=Ceres_EngineOverlay.png", "engineeringunderlay=Ceres"),
+    ],
 }
 
 
