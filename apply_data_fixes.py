@@ -195,19 +195,19 @@ FIXES = {
     "modules_ladar.txt": [
         (1,
          "configuration=new,100,80,80,20,40,40,70,50,70\n",
-         "configuration=new,80,80,20,40,40,70,50,70\n"),
+         "configuration=new,80,80,20,40,40,50,70,50\n"),
         (1,
          "configuration=stealth,103,-1,80,24,44,44,-1,-1,71\n",
-         "configuration=stealth,-1,80,24,44,44,-1,-1,71\n"),
+         "configuration=stealth,-1,80,24,44,44,-1,-1,54\n"),
         (1,
          "configuration=lowpoweruse,103,-1,81,22,43,43,-1,-1,72\n",
-         "configuration=lowpoweruse,-1,81,22,43,43,-1,-1,72\n"),
+         "configuration=lowpoweruse,-1,81,22,43,43,-1,-1,52\n"),
         (1,
          "configuration=boost,102,-1,80,22,43,43,-1,-1,70\n",
-         "configuration=boost,-1,80,22,43,43,-1,-1,70\n"),
+         "configuration=boost,-1,80,22,43,43,-1,-1,52\n"),
         (1,
          "configuration=defence,101,83,83,23,43,43,73,53,73\n",
-         "configuration=defence,83,83,23,43,43,73,53,73\n"),
+         "configuration=defence,83,83,23,43,43,53,73,53\n"),
 
         (1,
          "configuration=new,100,80,80,20,50,70,50,30,30\n",
@@ -470,6 +470,26 @@ FIXES = {
          "    tabname=Cargo\n    width=256\n    height=192\n",
          "    tabname=Cargo\n    width=256\n    height=192\n    linkto=helm\n"),
     ],
+    "ui_mainmenu.txt": [
+        # Remove the dead Send Analytics checkbox (sendanalytics has no network endpoint in ois.exe),
+        # shift the 4 remaining checkboxes up by 14px, and expose Name + Skip Intro / Always Show Menu /
+        # Alternate Text Rendering (wired up by fix_options_menu_extras in ois_patcher.py).
+        (1,
+         "    checkbox=24,127,96,12,SEND_ANALYTICS,`7Send Analytics,SUBMENU_OPTIONS\n"
+         "    checkbox=24,141,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
+         "    checkbox=24,155,96,12,NO_CAMERA_MOTION,`7Turn off camera motion,SUBMENU_OPTIONS\n"
+         "    checkbox=24,169,96,12,USE_SCROLL_WHEEL,`7Use scroll wheel to zoom out of monitors,SUBMENU_OPTIONS\n"
+         "    checkbox=24,183,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n",
+         "    checkbox=24,127,96,12,KEY_SOUNDS,`7Keyboard Sounds,SUBMENU_OPTIONS\n"
+         "    checkbox=24,141,96,12,NO_CAMERA_MOTION,`7Turn off camera motion,SUBMENU_OPTIONS\n"
+         "    checkbox=24,155,96,12,USE_SCROLL_WHEEL,`7Use scroll wheel to zoom out of monitors,SUBMENU_OPTIONS\n"
+         "    checkbox=24,169,96,12,TOOLTIPS,`7Show tooltips,SUBMENU_OPTIONS\n"
+         "    checkbox=188,127,112,12,SKIP_INTRO,`7Skip Intro,SUBMENU_OPTIONS\n"
+         "    checkbox=188,141,112,12,ALWAYS_SHOW_MENU,`7Always Show Menu,SUBMENU_OPTIONS\n"
+         "    checkbox=188,169,112,12,ALTERNATE_TEXT,`7Alt Text Rendering,SUBMENU_OPTIONS\n"
+         "    text=24,185,40,12,`7Name:,NONE,SUBMENU_OPTIONS\n"
+         "    textbox=64,183,96,MULTI_NAME,12,SUBMENU_OPTIONS\n"),
+    ],
 
 
     # BUG-032: the Comms Download / Sync terminal is a square (192x192)
@@ -528,6 +548,233 @@ FIXES = {
          "The NM/60 on a stock Ceres and the SNM/50 draw every nebula the same blue, and the green screens (NM/80, NM/99, "
          "SNM/40, SNM/66) draw them all green, so on those you can't tell a safe nebula from a deadly one.^^"),
     ],
+
+    # Issue #71: power-supplying modules (batteries, solar wings, generators/reactors) should not roll
+    # as "Low Power Use" in shops.
+    "modules_batteries.txt": [
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,-1,-1,22,-1,-1,-1,52,-1,22,-1,-1,-1,52,-1,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,-1,-1,22,-1,-1,-1,52,-1,22,-1,-1,-1,-1,22,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,-1,-1,22,-1,-1,22,-1,-1,-1,-1,22,-1,-1,22,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,33,-1,52,-1,22,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,33,-1,52,-1,52,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,33,-1,52,-1,22,-1,33,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,33,-1,52,-1,52,-1,22,22,-1,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,33,33,-1,-1,-1,-1,-1,-1,-1,-1,-1,11,11,11,11\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,-1,-1,-1,-1,-1,-1,-1,-1,11,11,11,11,43,43\n", ""),
+    ],
+    "modules_solar.txt": [
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,22,52,22,22,22\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,22,52,22,33,33\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,22,52,22,33,-1\n", ""),
+        (1, "#p.draw\nconfiguration=lowpoweruse,-1,52,52,-1,33,33,33\n", ""),
+    ],
+    "modules_generators.txt": [
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,33,33,33,43,-1,-1,-1,-1,-1,-1,-1,-1,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,33,33,43,-1,-1,-1,-1,-1,-1,-1,-1,-1,43,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,33,33,43,-1,-1,-1,-1,-1,-1,-1,-1,43,-1,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,33,-1,-1,22,52,-1,-1,43,-1,52,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,22,-1,-1,52,-1,-1,43,-1,52,22,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,22,-1,-1,52,-1,-1,52,22,-1,-1,22\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,33,-1,-1,43,-1,52,22,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,33,-1,-1,52,22,-1,33,-1\n", ""),
+        (1, "#POWER DRAW\nconfiguration=lowpoweruse,112,-1,-1,52,22,-1,33,-1,43,-1\n", ""),
+        # Issue #77: mkiv defence slot[10] had 23 (clusterm) instead of 53 (tasconverter).
+        (1, "configuration=defence,115,34,34,34,34,42,23,23,23,23,23,53,53,53,73\n",
+            "configuration=defence,115,34,34,34,34,42,23,23,23,23,53,53,53,53,73\n"),
+    ],
+
+    # Issue #77: scm2 had roaut (30/33/34/35) in tasconverter slots [2] and [3] instead of 50/52/53/54.
+    "modules_cms.txt": [
+        (1,
+         "configuration=new,60,60,30,30,20,20,-1,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,60,35,-1,-1,24,-1,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,61,33,-1,-1,22,-1,-1,22\n"
+         "#Efficiency\n"
+         "#configuration=boost,63,63,33,-1,-1,22,-1,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,60,34,34,23,23,73,23,23\n",
+         "configuration=new,60,60,50,50,20,20,-1,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,60,54,-1,-1,24,-1,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,61,52,-1,-1,22,-1,-1,22\n"
+         "#Efficiency\n"
+         "#configuration=boost,63,63,33,-1,-1,22,-1,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,60,53,53,23,23,73,23,23\n"),
+    ],
+
+    # Issue #72: boost configs should use AK-XTA-40 (63, +18% eff) in populated microcomp slots.
+    # NavComs had 60/61/62 (and nvt1 had 61, 62 instead of 63, 63).
+    "modules_navcom.txt": [
+        (1, "configuration=boost,60,50,20,30,-1,40,-1,-1\n",
+            "configuration=boost,63,50,20,30,-1,40,-1,-1\n"),
+        (1, "configuration=boost,61,33,33,43,43,-1\n",
+            "configuration=boost,63,33,33,43,43,-1\n"),
+        (1, "configuration=boost,61,33,33,43,43,-1,52,52,22,22\n",
+            "configuration=boost,63,33,33,43,43,-1,52,52,22,22\n"),
+        (1, "configuration=boost,61,33,33,-1,52,52,22,22\n",
+            "configuration=boost,63,33,33,-1,52,52,22,22\n"),
+        (1, "configuration=boost,61,33,33,-1,52,52,22,22,33\n",
+            "configuration=boost,63,33,33,-1,52,52,22,22,33\n"),
+        (1, "configuration=boost,61,33,33,-1,52,52,22,22,52,22\n",
+            "configuration=boost,63,33,33,-1,52,52,22,22,52,22\n"),
+        (2, "configuration=boost,61,33,33,-1,52,22,52,22,43\n",
+            "configuration=boost,63,33,33,-1,52,22,52,22,43\n"),
+        (1, "configuration=boost,61,33,33,-1,52,22,52,22,52,52,22,52\n",
+            "configuration=boost,63,33,33,-1,52,22,52,22,52,52,22,52\n"),
+        (1, "configuration=boost,61,33,33,-1,22,52,22,52,52,22,52,22,62,43,43\n",
+            "configuration=boost,63,33,33,-1,22,52,22,52,52,22,52,22,63,43,43\n"),
+        (1, "configuration=boost,61,33,33,-1,22,52,22,52,52,22,52,22,61\n",
+            "configuration=boost,63,33,33,-1,22,52,22,52,52,22,52,22,63\n"),
+        (1, "configuration=boost,61,33,33,-1,22,52,52,22,61,43,43,13,13\n",
+            "configuration=boost,63,33,33,-1,22,52,52,22,63,43,43,13,13\n"),
+    ],
+
+    # Issue #77: Kruger KIJD-10's boost and defence configs were left sparse (-1 in 6 of 9 populated slots),
+    # unlike every other jump drive's defence config, and boost was missing its hapnodes and tasconverters.
+    "modules_jumpdrive.txt": [
+        (1, "configuration=boost,91,-1,13,-1,-1,-1,52,-1,-1,-1\n",
+            "configuration=boost,91,13,13,13,13,52,52,52,52,-1\n"),
+        (1, "configuration=defence,92,-1,14,-1,-1,-1,53,-1,-1,-1\n",
+            "configuration=defence,92,14,14,14,14,53,53,53,53,73\n"),
+    ],
+
+    # Issue #49: Two Sisters at (+320, +100) sits right on the top-left corner of the cluster map's
+    # "Cur. Sect:" box, cutting off the end of its label. Moving it up to +130 clears the box while
+    # staying well below UMS-451 (+195).
+    "galaxy.txt": [
+        (1, "    locationx=+320\n    locationy=+100\n",
+            "    locationx=+320\n    locationy=+130\n"),
+    ],
+
+    # PDL 101 has 10 componentslot= entries in compinterfaces.txt, but all 5 of its configuration=
+    # lines in modules_pds.txt had 12 entries (copied from/shared with pdl111, which has 12 slots).
+    # Trim the 2 extra trailing clusterm entries from pdl101 only.
+    "modules_pds.txt": [
+        (1,
+         "boottime=4\n\n\n\n"
+         "basevalue=4235\n"
+         "#ORIGINAL\n"
+         "configuration=new,60,-1,20,50,50,20,50,50,20,20,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,-1,24,54,-1,-1,-1,54,-1,24,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,-1,22,52,-1,-1,-1,52,-1,22,-1,22\n"
+         "#Efficiency\n"
+         "configuration=boost,63,-1,22,52,-1,-1,-1,52,-1,22,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,73,23,53,53,23,53,53,23,23,23,23\n",
+         "boottime=4\n\n\n\n"
+         "basevalue=4235\n"
+         "#ORIGINAL\n"
+         "configuration=new,60,-1,20,50,50,20,50,50,20,20\n"
+         "#stealth\n"
+         "configuration=stealth,60,-1,24,54,-1,-1,-1,54,-1,24\n"
+         "#PowerDraw\n"
+         "configuration=lowpoweruse,61,-1,22,52,-1,-1,-1,52,-1,22\n"
+         "#Efficiency\n"
+         "configuration=boost,63,-1,22,52,-1,-1,-1,52,-1,22\n"
+         "#Sturdiness\n"
+         "configuration=defence,60,73,23,53,53,23,53,53,23,23\n"),
+    ],
+
+    # Capability Milton / Naivid Aziz (Steam discussion reports):
+    # Component id=94 does not exist in components.txt (only 92=Ventarii V/MN-1 and
+    # 93=Elander EMN-5 exist).  Buying the dodgy Mag Node from Naivid Aziz crashed the
+    # game because of addcomponent=94.  Point all 94 checks/adds/removes to 92.
+    "cpb_naividaziz.txt": [
+        (2, "addcomponent=94", "addcomponent=92"),
+    ],
+    "cpb_capabilitymilton2.txt": [
+        (4, "hascomponent=94", "hascomponent=92"),
+        (3, "hascomponent!=94", "hascomponent!=92"),
+        (2, "removecomponent=94", "removecomponent=92"),
+    ],
+    "cpb_capabilitymilton3.txt": [
+        (4, "hascomponent=94", "hascomponent=92"),
+        (3, "hascomponent!=94", "hascomponent!=92"),
+        (2, "removecomponent=94", "removecomponent=92"),
+    ],
+    # Duplicate timeout email + missing guard so turning in the Mag Node suppresses
+    # the "I'm not angry I'm just disappointed" email.
+    "cpb_capabilitymiltonemail1.txt": [
+        (1, "begin email\nfrom=Capability Milton\nsubject=Elander Mag Node\n"
+            "body=Hi Captain,^^If you're still looking for that Elander Mag Node, don't worry about it. The Regalia couldn't leave port so as it turns out that diplomatic mission is gonna be handled using public ferries.^^I'm not angry I'm just disappointed, it's not you it's me and all that jazz...^^CM\n"
+            "req=cpb_capabilitymiltontimeup\nreq=cpb_capabilitymiltonconv2\nend email\n\n"
+            "begin email\nfrom=Capability Milton\nsubject=Elander Mag Node\n"
+            "body=Hi Captain,^^If you're still looking for that Elander Mag Node, don't worry about it. The Regalia couldn't leave port so as it turns out that diplomatic mission is gonna be handled using public ferries.^^I'm not angry I'm just disappointed, it's not you it's me and all that jazz...^^CM\n"
+            "req=cpb_capabilitymiltontimeup\nreq=cpb_capabilitymiltonconv2\nend email",
+            "begin email\nfrom=Capability Milton\nsubject=Elander Mag Node\n"
+            "body=Hi Captain,^^If you're still looking for that Elander Mag Node, don't worry about it. The Regalia couldn't leave port so as it turns out that diplomatic mission is gonna be handled using public ferries.^^I'm not angry I'm just disappointed, it's not you it's me and all that jazz...^^CM\n"
+            "req=cpb_capabilitymiltontimeup\nreq=cpb_capabilitymiltonconv2\nreq=!cpb_capabilitymiltonemail3\nend email"),
+    ],
+    # Heather Price: declining via email should suppress the "didn't show up" timeout email.
+    "svo_heatherpriceemail1.txt": [
+        (1, "req=svo_heathertimeout\nreq=!svo_heatherpriceconv1done\nend email",
+            "req=svo_heathertimeout\nreq=!svo_heatherpriceconv1done\nreq=!svo_declinedheather\nend email"),
+    ],
+    # Yasmin Cheng: don't send the "disabled & spotted" failure email if VH-784 was
+    # destroyed undetected.
+    "smj_yasminchengemail2.txt": [
+        (1, "req=has_disabled_vh-784\nreq=!smj_detected\nend email",
+            "req=has_disabled_vh-784\nreq=!has_destroyed_vh-784\nreq=!smj_detected\nend email"),
+    ],
+    # Amos Klein / Rachelle Chevaillier: clear "Take Metals to Capricorn Industrial"
+    # after delivering to Rachelle, and fix misspelled Pyramid Logistics license ID.
+    "scc_notes.txt": [
+        (1, "req=scc_unknownshipconv1\nreq=!scc_deliverytimeout\nreq=!scc_readmariskahowarthemail1\nend storynote",
+            "req=scc_unknownshipconv1\nreq=!scc_deliverytimeout\nreq=!scc_readmariskahowarthemail1\nreq=!scc_rachellechevailierconv1done\nend storynote"),
+    ],
+    "scc_rachellechevailier.txt": [
+        (1, "givelicense=pryamid", "givelicense=pyramidlogistics"),
+    ],
+    # Hillary Temkin / SS Platypus: jumping directly from Sagan's Lights to Leo skips
+    # Tega (sector 3), so dup_ulencefederationconv1 never runs and dup_shipdespawn is
+    # never set -- causing Bram Harper to spawn and attack you later in Tega even after
+    # the mission is finished. Guard the ship, hail timedflag, and hail conversation on
+    # both paramedic endings, and also set dup_shipdespawn when either ending completes.
+    "dup_ships.txt": [
+        (1, "req=dup_shipspawn\n",
+            "req=dup_shipspawn\nreq=!dup_shipdespawn\nreq=!dup_paramedicconv1done\nreq=!dup_paramedicconv2done\n"),
+    ],
+    "dup_timedflags.txt": [
+        (1, "req=dup_ulencefederationconv1ready\nreq=in_sector_3\nflag=dup_ulencefederationconv1\ndelay=.1\nend timedflag",
+            "req=dup_ulencefederationconv1ready\nreq=in_sector_3\nreq=!dup_paramedicconv1done\nreq=!dup_paramedicconv2done\nflag=dup_ulencefederationconv1\ndelay=.1\nend timedflag"),
+        (1, "req=dup_ulencefederationconv1done\nreq=!in_sector_3\nflag=dup_shipdespawn\nend timedflag",
+            "req=dup_ulencefederationconv1done\nreq=!in_sector_3\nflag=dup_shipdespawn\nend timedflag\n\n"
+            "begin timedflag\nreq=dup_paramedicconv1done\nflag=dup_shipdespawn\nend timedflag\n\n"
+            "begin timedflag\nreq=dup_paramedicconv2done\nflag=dup_shipdespawn\nend timedflag"),
+    ],
+    "dup_ulencefederation.txt": [
+        (1, "    req=dup_ulencefederationconv1\n    req=!dup_ulencefederationconv1done\n",
+            "    req=dup_ulencefederationconv1\n    req=!dup_ulencefederationconv1done\n    req=!dup_paramedicconv1done\n    req=!dup_paramedicconv2done\n"),
+    ],
+    # Queen Anne's Revenge: don't respawn in Cansa after being destroyed.
+    "wsc_ships.txt": [
+        (1, "req=!wsc_timeup\n", "req=!wsc_timeup\n    req=!has_destroyed_xc-772\n"),
+    ],
+    # Entering the Engine Room on ships with full filename values in engineeringunderlay=
+    # caused ois.exe to load "EngineOverlay_<value>.png" (e.g.
+    # EngineOverlay_EngineOverlay_Ceres.png.png) and crash. Use bare ship names matching
+    # playableships.txt.
+    "otherships.txt": [
+        (1, "engineeringunderlay=EngineOverlay_Ceres.png", "engineeringunderlay=Ceres"),
+    ],
+    "ventarii.txt": [
+        (1, "engineeringunderlay=EngineOverlay_Ceres.png", "engineeringunderlay=Ceres"),
+        (1, "engineeringunderlay=EngineOverlay_Proxima.png", "engineeringunderlay=Proxima"),
+        (1, "engineeringunderlay=EngineOverlay_Enceladus.png", "engineeringunderlay=Enceladus"),
+        (3, "engineeringunderlay=Ceres_EngineOverlay.png", "engineeringunderlay=Ceres"),
+    ],
+    "arakaki.txt": [
+        (1, "engineeringunderlay=Ceres_EngineOverlay.png", "engineeringunderlay=Ceres"),
+    ],
+    "harriswilson.txt": [
+        (2, "engineeringunderlay=Ceres_EngineOverlay.png", "engineeringunderlay=Ceres"),
+    ],
 }
 
 
@@ -546,7 +793,7 @@ for _name, _entries in TEXT_FIXES.items():
 
 # --- PLUGIN HOOK ---
 try:
-    from personal_variants import DATA_FIXES
+    from personal_variants import DATA_FIXES  # pyright: ignore[reportMissingImports]
     for _name, _entries in DATA_FIXES.items():
         FIXES.setdefault(_name, []).extend(_entries)
 except ImportError:
@@ -602,6 +849,51 @@ def add_depot(text, index, name):
     return text[:m.end()] + depot_block(index, name, x, y) + text[m.end():]
 
 
+def fix_asteroid_navpoints(assets_dir, mod_dst_dir, radius=30):
+    """Promote normal/stealth/warning navpoints inside asteroid fields to meshtype=hazard
+    so Pather applies the 50.0 hazard cost instead of 1.0-3.0.
+    Returns (navpoints_updated, sectors_updated)."""
+    assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
+    r2 = radius * radius
+    nav_count = sec_count = 0
+    for src in sorted(assets_dir.glob("sector_*.txt")):
+        dst = mod_dst_dir / src.name
+        text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+        asts = []
+        for blk in re.findall(r"begin asteroidfield\s*(.*?)end asteroidfield", text, re.S):
+            lx = re.search(r"^\s*locationx=(-?\d+)", blk, re.M)
+            ly = re.search(r"^\s*locationy=(-?\d+)", blk, re.M)
+            if lx and ly:
+                asts.append((int(lx.group(1)), int(ly.group(1))))
+        if not asts:
+            continue
+        changed_here = 0
+
+        def _fix_nav(m):
+            nonlocal changed_here
+            blk = m.group(0)
+            mt = re.search(r"(?m)^(\s*meshtype=)(normal|stealth|warning)(\s*)$", blk)
+            if not mt:
+                return blk
+            lx = re.search(r"^\s*locationx=(-?\d+)", blk, re.M)
+            ly = re.search(r"^\s*locationy=(-?\d+)", blk, re.M)
+            if not (lx and ly):
+                return blk
+            nx, ny = int(lx.group(1)), int(ly.group(1))
+            if any((nx - ax) ** 2 + (ny - ay) ** 2 <= r2 for ax, ay in asts):
+                changed_here += 1
+                return blk[:mt.start(2)] + "hazard" + blk[mt.end(2):]
+            return blk
+
+        new_text = re.sub(r"begin navpoint\r?\n.*?end navpoint", _fix_nav, text, flags=re.S)
+        if changed_here:
+            mod_dst_dir.mkdir(parents=True, exist_ok=True)
+            dst.write_text(new_text, encoding="utf-8")
+            nav_count += changed_here
+            sec_count += 1
+    return nav_count, sec_count
+
+
 def apply_depots(assets_dir, mod_dst_dir):
     """Writes the depot-carrying sector files into the mod folder.  Returns how many were written."""
     assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
@@ -622,6 +914,51 @@ def apply_depots(assets_dir, mod_dst_dir):
     return done
 
 
+_MISSING_EMAIL_TEMPLATES = {
+    "battery": "Thank you for purchasing your {maker} {name} battery module!^^Check your bridge power bars to monitor stored capacity and net power flow, and keep spare batteries healthy so your ship stays powered under heavy load.",
+    "generator": "Thank you for purchasing your {maker} {name} reactor module!^^Remember to monitor your reactor's emissions on the power screen, as higher output increases your thermal and EM signature.",
+    "helm": "Thank you for purchasing your {maker} {name} helm control module!^^Your helm links ship orientation, main drive control, and console tabs together—keep its components repaired so your bridge displays stay online.",
+    "ladar": "Thank you for purchasing your {maker} {name} LADAR module!^^LADAR provides active short-range scanning from your sensor console when you need detailed contact data.",
+    "maindrive": "Thank you for purchasing your {maker} {name} main drive module!^^Adjust your drive power level on the helm screen to balance acceleration against power draw and emissions.",
+    "nav": "Thank you for purchasing your {maker} {name} navigation computer!^^Use your nav screen to plot waypoints, check nebula hazards, and plan sector jumps.",
+    "rcs": "Thank you for purchasing your {maker} {name} RCS thruster module!^^Your reaction control system handles ship rotation—higher thrust turns faster, though firing RCS increases your emissions.",
+    "sensor": "Thank you for purchasing your {maker} {name} sensor suite!^^Monitor your passive sensors to detect and classify contacts before they spot you.",
+}
+
+
+def add_missing_module_emails(assets_dir, mod_dst_dir):
+    """Adds email= lines to purchasable modules that shipped without one (Issue #75)."""
+    assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
+    added = 0
+    for src in sorted(assets_dir.glob("modules_*.txt")):
+        if src.name == "modules_npc.txt":
+            continue
+        dst = mod_dst_dir / src.name
+        text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+        new_blocks, n = [], 0
+        for block in re.split(r"(?m)^(?=begin module\s*$)", text):
+            bv = re.search(r"(?m)^\s*basevalue=(\d+)\s*$", block)
+            mtype = re.search(r"(?m)^\s*type=(\S+)\s*$", block)
+            name = re.search(r"(?m)^\s*name=(.+?)\s*$", block)
+            maker = re.search(r"(?m)^\s*manufacturer=(.+?)\s*$", block)
+            has_email = re.search(r"(?m)^\s*email=", block) is not None
+            if (not has_email and bv and int(bv.group(1)) > 0 and mtype and name and maker
+                    and mtype.group(1) in _MISSING_EMAIL_TEMPLATES):
+                body = _MISSING_EMAIL_TEMPLATES[mtype.group(1)].format(
+                    maker=maker.group(1), name=name.group(1)
+                )
+                replaced, count = re.subn(r"(?m)^(?=end module\b)", f"email={body}\n", block, count=1)
+                if count:
+                    block = replaced
+                    n += 1
+            new_blocks.append(block)
+        if n:
+            mod_dst_dir.mkdir(parents=True, exist_ok=True)
+            dst.write_text("".join(new_blocks), encoding="utf-8")
+            added += n
+    return added
+
+
 def personalise_module_emails(assets_dir, mod_dst_dir):
     """Returns the number of module emails rewritten."""
     assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
@@ -633,7 +970,10 @@ def personalise_module_emails(assets_dir, mod_dst_dir):
         for block in re.split(r"(?m)^(?=begin module\s*$)", text):
             name = re.search(r"(?m)^\s*name=(.+?)\s*$", block)
             maker = re.search(r"(?m)^\s*manufacturer=(.+?)\s*$", block)
-            if name and maker:
+            if name is not None and maker is not None:
+                maker_name = maker.group(1)
+                module_name = name.group(1)
+
                 def fix(m):
                     nonlocal n
                     body = m.group(2)
@@ -641,8 +981,8 @@ def personalise_module_emails(assets_dir, mod_dst_dir):
                     if not mm:
                         return m.group(0)
                     n += 1
-                    return (m.group(1) + mm.group(1) + " your " + maker.group(1) + " "
-                            + name.group(1) + " " + mm.group(2) + mm.group(3) + body[mm.end():])
+                    return (m.group(1) + mm.group(1) + " your " + maker_name + " "
+                            + module_name + " " + mm.group(2) + mm.group(3) + body[mm.end():])
                 block = re.sub(r"(?m)^(\s*email=)(.*)$", fix, block, count=1)
             new_text.append(block)
         if n:
@@ -756,6 +1096,14 @@ def apply_all(assets_dir, mod_dst_dir):
     depots = apply_depots(assets_dir, mod_dst_dir)
     if depots:
         print(f"  [OK] {depots} depots added (repair, rearm and countermeasure refill)")
+
+    ast_navs, ast_secs = fix_asteroid_navpoints(assets_dir, mod_dst_dir)
+    if ast_navs:
+        print(f"  [OK] {ast_navs} navpoint(s) inside asteroid fields marked as meshtype=hazard across {ast_secs} sector(s)")
+
+    added_emails = add_missing_module_emails(assets_dir, mod_dst_dir)
+    if added_emails:
+        print(f"  [OK] {added_emails} module purchase emails added for modules without one")
 
     emails = personalise_module_emails(assets_dir, mod_dst_dir)
     if emails:

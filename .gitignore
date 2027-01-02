@@ -1,6 +1,7 @@
 # Python
 __pycache__/
 *.pyc
+.venv/
 
 # OS cruft
 .DS_Store
@@ -8,6 +9,8 @@ Thumbs.db
 
 # Editors
 .vscode/
+!.vscode/
+!.vscode/settings.json
 .idea/
 
 # OIS DLL's

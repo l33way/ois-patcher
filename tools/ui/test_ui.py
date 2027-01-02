@@ -8,9 +8,9 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EIP, UC_X86_REG_ESP
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn import UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EIP, UC_X86_REG_ESP  # pyright: ignore[reportMissingImports]
 
 SITE, FIRST_VALID, CONTINUE, STATUS_CALL = 0x431B40, 0x430EB0, 0x431B4A, 0x54B361
 
@@ -71,7 +71,7 @@ def main():
         emu.uc.mem_write(0x7FEFFE40, b"\xf4")
         emu.w32(frame + 4, 0x7FEFFE40)
         emu.stopped_at = None
-        from unicorn.x86_const import UC_X86_REG_EBP
+        from unicorn.x86_const import UC_X86_REG_EBP  # pyright: ignore[reportMissingImports]
         emu.stops[0x7FEFFE40] = "returned"
         emu.uc.reg_write(UC_X86_REG_EBP, frame)
         emu.uc.reg_write(UC_X86_REG_ESP, frame - 4)
@@ -103,7 +103,7 @@ def main():
         emu.stops[PDS_FMT_PUSH] = "short"
         emu.stops[PDS_AFTER] = "long"
         calls.clear()
-        from unicorn.x86_const import UC_X86_REG_EBP
+        from unicorn.x86_const import UC_X86_REG_EBP  # pyright: ignore[reportMissingImports]
         frame = tp.STACK_TOP - 0x4000
         emu.uc.reg_write(UC_X86_REG_EBP, frame)
         emu.uc.reg_write(UC_X86_REG_ESP, frame - 0x80)
@@ -120,7 +120,7 @@ def main():
         check(f"PDS header {mfr.decode()} {name.decode()}: {want}", ok)
     # nav map "Dist." colour: compares with the real jump range (getCurrentJumpRange), not the class range
     NAV_SITE, NAV_OK, NAV_FAR, GET_RANGE = 0x583012, 0x583023, 0x583021, 0x4AE800
-    from unicorn.x86_const import UC_X86_REG_XMM0, UC_X86_REG_XMM3
+    from unicorn.x86_const import UC_X86_REG_XMM0, UC_X86_REG_XMM3  # pyright: ignore[reportMissingImports]
     rng = {"v": 0.0}
 
     def range_stub(uc, address, size, user):
@@ -147,20 +147,20 @@ def main():
         keep = struct.unpack("<f", (emu.uc.reg_read(UC_X86_REG_XMM3) & 0xFFFFFFFF).to_bytes(4, "little"))[0]
         check(f"nav distance {dist} vs real range {real}: {want}", emu.stopped_at == want and abs(keep - dist) < 1e-3
               and emu.uc.reg_read(UC_X86_REG_ESP) == frame)
-    print("all UI checks pass" if not bad else f"{bad} FAILED")
-    sys.exit(1 if bad else 0)
 # station-to-ship crash fix:
     # (1) PresentationInterface::update runs runFullFadeLogic before Room::runLogic, and skips
     #     Room::runLogic while fading out ([esi+0x29c]==1) or when a transition ([esi+0x2a4]) fires
     UPD_SITE, UPD_SKIP, FADE_FN, RL_FN = 0x52EF66, 0x52EF7A, 0x52E1F0, 0x536B60
     events = []
+    consume_action = False
 
     def fade_and_rl_stub(uc, address, size, user):
+        nonlocal consume_action
         esp = uc.reg_read(UC_X86_REG_ESP)
         if address == FADE_FN:
             events.append("fade")
             this_ptr = uc.reg_read(UC_X86_REG_ECX)
-            if fade_and_rl_stub.consume_action:
+            if consume_action:
                 emu.w32(this_ptr + 0x2A4, 0)  # simulate leaveDockedVessel firing & clearing +0x2a4
             uc.reg_write(UC_X86_REG_EIP, emu.r32(esp))
             uc.reg_write(UC_X86_REG_ESP, esp + 4)
@@ -170,7 +170,7 @@ def main():
             uc.reg_write(UC_X86_REG_ESP, esp + 4)
 
     emu.uc.hook_add(UC_HOOK_CODE, fade_and_rl_stub, begin=FADE_FN, end=RL_FN)
-    from unicorn.x86_const import UC_X86_REG_ESI, UC_X86_REG_EBP
+    from unicorn.x86_const import UC_X86_REG_ESI, UC_X86_REG_EBP  # pyright: ignore[reportMissingImports]
     pi = emu.alloc(0x420)
     room = emu.alloc(0x100)
     emu.w32(pi + 0x2D4, room)
@@ -181,7 +181,7 @@ def main():
         ("transition fired (action 3->0): fade only, runLogic skipped", 2, 3, True, ["fade"]),
     ):
         events.clear()
-        fade_and_rl_stub.consume_action = consume
+        consume_action = consume
         emu.w32(pi + 0x29C, fade_state)
         emu.w32(pi + 0x2A4, action)
         emu.stops.clear()
@@ -194,6 +194,8 @@ def main():
         emu.uc.reg_write(UC_X86_REG_ESI, pi)
         emu.uc.emu_start(UPD_SITE, 0, count=200)
         check(name, emu.stopped_at == "done" and events == want and emu.uc.reg_read(UC_X86_REG_ESP) == frame - 0x40)
+    print("all UI checks pass" if not bad else f"{bad} FAILED")
+    sys.exit(1 if bad else 0)
 
 if __name__ == "__main__":
     main()

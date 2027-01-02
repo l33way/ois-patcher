@@ -20,16 +20,19 @@ def main():
     pe = pefile.PE(exe, fast_load=True)
     raw = open(exe, "rb").read()
 
-    def read(va, n):
+    def read(va, n) -> bytes | None:
         for s in pe.sections:
             a = 0x400000 + s.VirtualAddress
             if a <= va < a + s.SizeOfRawData:
                 o = s.PointerToRawData + va - a
                 return raw[o:o + n]
+        return None
 
     patched, bad = None, 0
     for name, va, old, new, push in CASES:
         cur = read(va, len(old) + 3)
+        if cur is None:
+            raise ValueError(f"VA {va:#x} is not in a file-backed section")
         is_new, is_old = cur.startswith(new), cur.startswith(old)
         patched = is_new if patched is None else patched
         ok = (is_new or is_old) and cur[len(old):] == b"\x00\x00\x00" and read(push, 5) == b"\x68" + struct.pack("<I", va)

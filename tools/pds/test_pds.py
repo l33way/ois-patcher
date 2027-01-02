@@ -11,8 +11,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EBX, UC_X86_REG_EDI, UC_X86_REG_ESI
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EBX, UC_X86_REG_EDI, UC_X86_REG_ESI  # pyright: ignore[reportMissingImports]
 
 SELECT_CALL = 0x4AF752          # `call getShipWithinDistance` in the PDS branch
 DAMAGE_SITE = SELECT_CALL + 0x16D
@@ -51,18 +51,21 @@ def main():
     emu.ships = [me, station, no_iff, trader, own_torp, dead_torp, enemy_torp, far_ship]
     emu.commit()
 
+    registers_preserved = False
+
     def pick(rng=5.0):
+        nonlocal registers_preserved
         args = [7, me, 1, f32(100.0), f32(100.0)]
         keep = {UC_X86_REG_EBX: 0x11111111, UC_X86_REG_ESI: 0x22222222, UC_X86_REG_EDI: 0x33333333,
                 UC_X86_REG_EBP: 0x44444444}
         eax, popped = emu.call_stdcall(select_cave, args, xmm2=rng, regs=keep)
-        pick.preserved = all(emu.uc.reg_read(r) == v for r, v in keep.items())
+        registers_preserved = all(emu.uc.reg_read(r) == v for r, v in keep.items())
         return eax, popped
 
     got, popped = pick()
     check("a hostile torpedo is chosen before a nearer ship", got == enemy_torp, f"got {got:#x}")
     check("callee pops exactly its 5 arguments (stdcall ret 0x14)", popped == 0x14, f"popped {popped:#x}")
-    check("EBX/ESI/EDI/EBP are preserved", pick.preserved)
+    check("EBX/ESI/EDI/EBP are preserved", registers_preserved)
     emu.ships.remove(enemy_torp)
     emu.commit()
     got, _ = pick()
@@ -98,7 +101,7 @@ def main():
     check("a locked torpedo is destroyed", emu.rb(torp + 0x3CC) == 1 and emu.stopped_at == "returned")
     emu.stopped_at = None
     emu.call_stdcall(damage_cave, [45, 0x42C80000, 2, me], regs={UC_X86_REG_EDI: ship})
-    check("a ship still goes through Ship::damage", emu.stopped_at == "ship-damage", emu.stopped_at)
+    check("a ship still goes through Ship::damage", emu.stopped_at == "ship-damage", emu.stopped_at or "")
     check("...and is not flagged destroyed", emu.rb(ship + 0x3CC) == 0)
     print("all point-defence checks pass" if not failures else f"{len(failures)} FAILED")
     sys.exit(1 if failures else 0)

@@ -14,8 +14,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESP
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESP  # pyright: ignore[reportMissingImports]
 
 
 def main():
@@ -46,7 +46,7 @@ def main():
         elif address > OVER + 17 and "tail" not in seen and address < OVER + 0x40:
             seen["tail"] = address
             uc.emu_stop()
-    from unicorn import UC_HOOK_CODE
+    from unicorn import UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
     h = emu.uc.hook_add(UC_HOOK_CODE, hook)
     emu.stops.clear()
     try:

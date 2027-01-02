@@ -11,19 +11,29 @@ import struct
 import sys
 
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP  # pyright: ignore[reportMissingImports]
 
 FN, RENDER_EMAIL, RENDER_LIST, G_GAMEDATA = 0x4B64A0, 0x4B4C90, 0x4B58A0, 0x65D704
 THIS, VEC, GD, RET = 0x10000000, 0x10001000, 0x10002000, 0x10004000
 EMAILS = (0xAAAA0001, 0xBBBB0002, 0xCCCC0003)
 
 
+def image_base(pe):
+    optional_header = pe.OPTIONAL_HEADER
+    if optional_header is None:
+        raise ValueError("executable has no PE optional header")
+    base = getattr(optional_header, "ImageBase", None)
+    if not isinstance(base, int):
+        raise ValueError("PE optional header has no integer ImageBase")
+    return base
+
+
 def run(exe, index):
     pe = pefile.PE(exe, fast_load=True)
     raw = open(exe, "rb").read()
     uc = Uc(UC_ARCH_X86, UC_MODE_32)
-    base = pe.OPTIONAL_HEADER.ImageBase
+    base = image_base(pe)
     for sec in pe.sections:
         size = (max(sec.Misc_VirtualSize, sec.SizeOfRawData) + 0xFFF) & ~0xFFF
         uc.mem_map(base + sec.VirtualAddress, size)
@@ -56,7 +66,7 @@ def main():
     exe = sys.argv[1]
     probe = pefile.PE(exe, fast_load=True)
     data = open(exe, "rb").read()
-    patched = data[probe.get_offset_from_rva(0x4B64C4 - probe.OPTIONAL_HEADER.ImageBase)] == 0xE9
+    patched = data[probe.get_offset_from_rva(0x4B64C4 - image_base(probe))] == 0xE9
     bad = 0
     for idx in (0, 1, 2):
         call, stored = run(exe, idx)

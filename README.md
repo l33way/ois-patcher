@@ -35,6 +35,18 @@ See [SECURITY.md](SECURITY.md) for what it touches on your computer (short versi
 
 ---
 
+## GUI Launcher & Steam Integration
+
+Run `ois_launcher.py` (or `launch_patcher_linux.sh` on Linux / `launch_patcher_windows.bat` on Windows) for a cross-platform GUI that checks GitHub for updates, edits `ObjectsInSpace/objectsinspace.cfg` before launch, streams `DebugLog_Game.txt` with automatic crash-report prompts, and previews [CHANGELOG.md](CHANGELOG.md).
+
+- **Installation Video Guide:** [Watch / download `docs/ois_patcher_install_guide.mp4`](docs/ois_patcher_install_guide.mp4) (1m 20s walkthrough covering Python setup, patching, Steam launch integration, and live logs).
+- **Launch from Steam automatically:** In Steam → **Objects in Space** → **Properties** → **Launch Options**, paste (or click **Copy Steam Launch Option** in the launcher):
+  - **Linux:** `"/path/to/ois-patcher/launch_patcher_linux.sh" %command%`
+  - **Windows:** `"C:\path\to\ois-patcher\launch_patcher_windows.bat" %command%`
+- **Desktop shortcut (GOG / standalone):** Click **Create Desktop Shortcut** inside the launcher.
+
+---
+
 ## Quick Start (Step-by-Step for Beginners)
 
 ### Step 1: Install Python (via Python Install Manager)
@@ -49,7 +61,7 @@ Python on Windows is installed using the official **Python Install Manager (`.ms
    - When prompted in that terminal window to **add the global commands directory (`%LocalAppData%\Python\bin`) to your `PATH`**, press **`y`** (Yes) so `python`, `py`, and `pip` work everywhere.
    - *(Note: If you didn't get the prompt or closed the window early, open PowerShell or Command Prompt and run `py install default --configure`. If you need to add the directory to `PATH` manually later, click Start, search for **"Edit environment variables for your account"**, and add `%LocalAppData%\Python\bin` to your user `Path`.)*
 3. **The `pefile` Package:**
-   - The patcher needs the `pefile` package to read and patch the game files. If it isn't installed yet, **`ois_patcher.py` will automatically ask if you want to install it** right when you run it and will handle it for you (or you can install it manually anytime via `py -m pip install pefile`).
+   - The patcher needs the `pefile` package to read and patch the game files. If it isn't installed yet, **`ois_patcher.py` will automatically ask if you want to install it** right when you run it and will handle it for you. To install dependencies from the repository, run `py -m pip install -r requirements.txt` (or install just this package with `py -m pip install pefile`).
 
 ### Step 2: Download and Extract the Patcher
 
@@ -181,6 +193,37 @@ Keep all of these files together in the same folder:
 - **`gog_port.py`** — Address table for the GOG build of the game (it is the same game compiled separately, so every address differs). Used automatically when `ois.exe` is the GOG one; Steam installs never touch it. All 47 client fixes are available on GOG (the 13 added after the first port were derived with `tools/gog/align.py` from a real GOG `ois.exe`); the personal-variants exe fixes are still Steam-only.
 - **`text_fixes.py`** — Spelling, grammar, and quest logic correction snippets loaded automatically by `apply_data_fixes.py`.
 - **`mod/oisbugfix/`** — Contains `modinfo.txt`; populated at install time by `apply_data_fixes.py`.
+
+## Developer Setup and Unit Tests
+
+A Python virtual environment is a project-local Python setup. It keeps packages installed for this project separate from other Python projects and from your system Python. Activating it makes `python` and `pip` in that terminal refer to the environment; it does not change the Python installation or affect other terminals. In VS Code, select the environment's interpreter with **Python: Select Interpreter**.
+
+From the repository folder, create and activate one:
+
+### Windows PowerShell
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+### Linux / macOS
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Then install the project's dependencies and run the unit tests:
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+The current unit tests use Python's built-in `unittest`, so they add no test-only package. The requirements file installs `pefile`, which is used by the patcher. When finished, run `deactivate` to leave the virtual environment. The `.venv/` directory is local to your checkout and should not be committed.
+
+The offline regression checks in `tools/dll/test_dll_step.py` and `tools/gog/test_gog_port.py` are included in this test run. Other `tools/**/test_*.py` scripts exercise patched game executables under emulation; they need an `ois.exe` or `ois_server.exe` path and are run individually with the command shown at the top of each script, so they are not part of automatic test discovery. If VS Code's test list does not update after adding tests, run **Test: Refresh Tests** from the Command Palette or use the refresh button in Test Explorer.
 
 ---
 

@@ -11,15 +11,20 @@ Usage: scan.py <ois.exe> <ois.pdb> [out.json]
 """
 import re, sys, json, collections
 import pefile
-from capstone import Cs, CS_ARCH_X86, CS_MODE_32
-from capstone.x86 import X86_OP_REG, X86_OP_MEM, X86_OP_IMM
+from capstone import Cs, CS_ARCH_X86, CS_MODE_32  # pyright: ignore[reportMissingImports]
+from capstone.x86 import X86_OP_REG, X86_OP_MEM, X86_OP_IMM  # pyright: ignore[reportMissingImports]
 from pdbsyms import load_publics
 
 exe, pdb = sys.argv[1], sys.argv[2]
 out = sys.argv[3] if len(sys.argv) > 3 else None
 
 pe = pefile.PE(exe)
-base = pe.OPTIONAL_HEADER.ImageBase
+optional_header = pe.OPTIONAL_HEADER
+if optional_header is None:
+    raise ValueError(f"{exe} has no PE optional header")
+base = getattr(optional_header, "ImageBase", None)
+if not isinstance(base, int):
+    raise ValueError(f"{exe} has no integer PE ImageBase")
 text = [s for s in pe.sections if s.Name.startswith(b".text")][0]
 tva = base + text.VirtualAddress
 tdata = text.get_data()

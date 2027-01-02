@@ -15,18 +15,28 @@ import struct
 import sys
 
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_ESP
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_ESP  # pyright: ignore[reportMissingImports]
 
 HAS, REQ = 0x51C350, 0x51B9D0
 STATION, CLASS, SHIP, VEC, REC, RET = 0x10001000, 0x10002000, 0x10003000, 0x10004000, 0x10005000, 0x10009000
+
+
+def image_base(pe):
+    optional_header = pe.OPTIONAL_HEADER
+    if optional_header is None:
+        raise ValueError("executable has no PE optional header")
+    base = getattr(optional_header, "ImageBase", None)
+    if not isinstance(base, int):
+        raise ValueError("PE optional header has no integer ImageBase")
+    return base
 
 
 def run(exe, fn, dockcost, stype, state, req_flag=False):
     pe = pefile.PE(exe, fast_load=True)
     raw = open(exe, "rb").read()
     uc = Uc(UC_ARCH_X86, UC_MODE_32)
-    base = pe.OPTIONAL_HEADER.ImageBase
+    base = image_base(pe)
     for sec in pe.sections:
         sz = (max(sec.Misc_VirtualSize, sec.SizeOfRawData) + 0xFFF) & ~0xFFF
         uc.mem_map(base + sec.VirtualAddress, sz)
@@ -59,7 +69,7 @@ def run(exe, fn, dockcost, stype, state, req_flag=False):
 def main():
     exe = sys.argv[1]
     pe = pefile.PE(exe, fast_load=True)
-    patched = open(exe, "rb").read()[pe.get_offset_from_rva(0x51C35A - pe.OPTIONAL_HEADER.ImageBase)] == 0x90
+    patched = open(exe, "rb").read()[pe.get_offset_from_rva(0x51C35A - image_base(pe))] == 0x90
     cases = (
         ("free starbase, no request", HAS, (0, 1, None), 0),
         ("free starbase, request state 0", HAS, (0, 1, 0), 0),

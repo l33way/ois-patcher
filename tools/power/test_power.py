@@ -15,10 +15,12 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDI, UC_X86_REG_EIP,
-                               UC_X86_REG_ESI, UC_X86_REG_ESP, UC_X86_REG_XMM0, UC_X86_REG_XMM1)
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn import UC_HOOK_CODE  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import (  # pyright: ignore[reportMissingImports]
+    UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESI, UC_X86_REG_ESP,
+    UC_X86_REG_XMM0, UC_X86_REG_XMM1,
+)
 
 SERVER = {"total": 0x522BE0, "drain": 0x4AE120, "mod": 0x438020, "draw": 0x521A50}
 CLIENT = {"total": 0x5246B0, "drain": 0x4AE260, "mod": 0x438200, "draw": 0x523520}

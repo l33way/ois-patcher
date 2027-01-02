@@ -13,8 +13,8 @@ import struct
 import sys
 
 import pefile
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_ESP
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_ESP  # pyright: ignore[reportMissingImports]
 
 START, END = 0x5511E6, 0x55121A
 # (count, sides, constant) -> shown percentage
@@ -22,11 +22,21 @@ CASES = [((1, 6, 0), 17), ((1, 5, 0), 20), ((1, 4, 0), 25), ((1, 3, 0), 33), ((1
          ((1, 7, 0), 14), ((1, 9, 0), 11), ((2, 6, 0), 0), ((1, 6, 1), 0), ((3, 4, 2), 0), ((1, 0, 0), 0)]
 
 
+def image_base(pe):
+    optional_header = pe.OPTIONAL_HEADER
+    if optional_header is None:
+        raise ValueError("executable has no PE optional header")
+    base = getattr(optional_header, "ImageBase", None)
+    if not isinstance(base, int):
+        raise ValueError("PE optional header has no integer ImageBase")
+    return base
+
+
 def run(exe, dice):
     pe = pefile.PE(exe, fast_load=True)
     raw = open(exe, "rb").read()
     uc = Uc(UC_ARCH_X86, UC_MODE_32)
-    base = pe.OPTIONAL_HEADER.ImageBase
+    base = image_base(pe)
     for sec in pe.sections:
         size = (max(sec.Misc_VirtualSize, sec.SizeOfRawData) + 0xFFF) & ~0xFFF
         uc.mem_map(base + sec.VirtualAddress, size)

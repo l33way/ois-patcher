@@ -56,7 +56,8 @@ HERE = Path(__file__).resolve().parent
 # obsolete.txt lists, and the repository has none, so on its own it leaves these behind.  Here they
 # are removed only when the file still matches what the package itself installed earlier.
 OBSOLETE = ("libcrypto-3.dll", "libgcc_s_dw2-1.dll", "libiconv-2.dll", "libintl-8.dll", "libnghttp2-14.dll",
-            "libpsl-5.dll", "libssl-3.dll", "libunistring-5.dll", "libwinpthread-1.dll", "libzstd.dll")
+            "libpsl-5.dll", "libssl-3.dll", "libunistring-5.dll", "libwinpthread-1.dll", "libzstd.dll",
+            "libcrypto-1_1.dll", "libssl-1_1.dll")
 
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 
@@ -270,6 +271,25 @@ def obtain_package(log=print, allow_download=True):
     if pkg is not None:
         missing, bad = check_package(pkg)
         if not missing and not bad:
+            is_cache = (
+                pkg.root.resolve() == (HERE / CACHE_DIRNAME).resolve()
+                and not (pkg.root / ".git").exists()
+            )
+            if allow_download and is_cache:
+                try:
+                    remote_raw = _download_bytes(f"{RAW_BASE}/manifest.txt")
+                    remote_text = remote_raw.decode("utf-8", errors="replace")
+                    remote_entries = parse_manifest(remote_text)
+                    remote_game = [(n, s) for sc, s, n in remote_entries if sc == "game"]
+                    remote_ver = _manifest_version(remote_text)
+                    if remote_game and (remote_ver != pkg.version or remote_game != pkg.game):
+                        log(f"      Newer OIS-Update available on GitHub ({pkg.version} -> {remote_ver}); updating cache...")
+                        got = sync_from_github(pkg.root, log)
+                        if got is not None and not any(check_package(got)):
+                            return got
+                        log(f"      [WARN] Could not refresh OIS-Update cache; using local {pkg.version}.")
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    log(f"      [NOTE] Could not check GitHub for OIS-Update ({e}); using local {pkg.version}.")
             log(f"      Using local package {pkg.version} at {pkg.root}")
             return pkg
         log(f"      Local package at {pkg.root} is incomplete ({len(missing)} missing, {len(bad)} wrong hash).")
@@ -504,8 +524,8 @@ def uninstall(game_dir, keep_backups=False, log=print):
             if bak.is_file():
                 shutil.copy2(bak, dst)
                 log(f"  [OK] restored {name} from backup")
-            elif local is not None and local.original(name) is not None:
-                shutil.copy2(local.original(name), dst)
+            elif local is not None and (orig_path := local.original(name)) is not None:
+                shutil.copy2(orig_path, dst)
                 log(f"  [OK] restored stock {name} from the package's Original/ folder")
             elif name in created or (local is not None and local.has_original_folder()
                                      and f"Original/{name}" not in local.tools):

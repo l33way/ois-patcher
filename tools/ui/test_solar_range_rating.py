@@ -12,8 +12,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-import emu as tp
-from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_XMM0, UC_X86_REG_XMM1
+import emu as tp  # pyright: ignore[reportMissingImports]
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBP, UC_X86_REG_EFLAGS, UC_X86_REG_ESP, UC_X86_REG_XMM0, UC_X86_REG_XMM1  # pyright: ignore[reportMissingImports]
 
 SITES = (0x494548, 0x494559, 0x49456A)                      # 1.8 / 1.6 / 1.4 in stock
 LAST = 0x49457B                                             # comiss xmm0,xmm1 (0.0) ; jb 0x494588

@@ -36,7 +36,8 @@ def run(fn, *a, answer=None, tty=False, **k):
 
 class FakeResp(io.BytesIO):
     def __enter__(self): return self
-    def __exit__(self, *a): return False
+    def __exit__(self, exc_type, exc_value, traceback):
+        return super().__exit__(exc_type, exc_value, traceback)
 
 
 def main():

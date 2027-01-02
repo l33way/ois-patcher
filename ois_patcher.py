@@ -116,6 +116,8 @@ and any conflicting entry is neutralized, since a hardcoded relocation
 entry pointing into overwritten bytes corrupts them at load time
 regardless of what replaced them.
 """
+from __future__ import annotations
+
 import argparse
 import os
 import re
@@ -124,6 +126,7 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 def _pause_before_exit():
     """Keep the console window open when launched on Windows (e.g. via
@@ -147,6 +150,7 @@ def _pause_before_exit():
         pass
 
 
+pefile: Any
 try:
     import pefile
 except ImportError:
@@ -180,6 +184,7 @@ except ImportError:
 # The docstring promises the mod install degrades to a warning if this is
 # missing, so a hard ImportError here would break that promise on the very
 # setup it was written for: someone who copied out just ois_patcher.py.
+apply_data_fixes: Any
 try:
     import apply_data_fixes
 except ImportError:
@@ -187,16 +192,17 @@ except ImportError:
 
 # GOG build support (address table). Optional the same way: without it a GOG ois.exe simply skips the fixes whose bytes
 # do not match, as it did before this existed.
+gog_port: Any
 try:
     import gog_port
 except ImportError:
     gog_port = None
 
 IMAGE_BASE = 0x400000
-FIXES_APPLIED = []
-FIXES_SKIPPED = []
-SERVER_FIXES_APPLIED = []
-SERVER_FIXES_SKIPPED = []
+FIXES_APPLIED: list[str] = []
+FIXES_SKIPPED: list[str] = []
+SERVER_FIXES_APPLIED: list[str] = []
+SERVER_FIXES_SKIPPED: list[str] = []
 
 # Bumped on every release that changes what gets patched -- embedded into
 # the patched exe itself (see VERSION_MARKER_* below) so a later run of
@@ -204,13 +210,42 @@ SERVER_FIXES_SKIPPED = []
 # already patched" refusal means "you already ran this exact version" or
 # "an older version patched this -- restore the backup and re-run to
 # upgrade", instead of one generic message either way.
-PATCHER_VERSION = "0.4.2"
+PATCHER_VERSION = "0.4.3-PR0.2"
 VERSION_MARKER_PREFIX = b"OISPATCH:"
 VERSION_MARKER_SIZE = 64  # reserved bytes at the start of .ptch's raw data
+BACKUP_SUFFIX = ".original-backup"
+
+
+def compute_build_hash(base_dir: Path | None = None) -> str:
+    """Return a short SHA-256 fingerprint of the patcher's core source files."""
+    import hashlib
+
+    root = base_dir or Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    for name in ("ois_patcher.py", "apply_data_fixes.py", "text_fixes.py", "gog_port.py"):
+        p = root / name
+        if not p.is_file():
+            continue
+        raw = p.read_bytes().replace(b"\r\n", b"\n")
+        h.update(name.encode("utf-8") + b"\x00")
+        h.update(raw + b"\x00")
+    return h.hexdigest()[:8]
+
+
+PATCHER_BUILD_ID = f"{PATCHER_VERSION}+{compute_build_hash()}"
 
 
 def load_pe(data):
     return pefile.PE(data=bytes(data), fast_load=True)
+
+
+def _file_offset(struct_obj) -> int:
+    get_off = getattr(struct_obj, "get_file_offset", None)
+    if callable(get_off):
+        value = get_off()
+        return int(value) if isinstance(value, (int, str, bytes)) else 0
+    value = getattr(struct_obj, "FileOffset", 0)
+    return int(value) if isinstance(value, (int, str, bytes)) else 0
 
 
 def validate_pe(data, label):
@@ -227,8 +262,12 @@ def validate_pe(data, label):
         return False, (f"{label} is not a Windows executable this tool can read ({e}). "
                        f"If this file is truncated or corrupt, use Steam's \"Verify integrity "
                        f"of game files\" to get a good copy.")
+    opt = getattr(pe, "OPTIONAL_HEADER", None)
+    if opt is None:
+        pe.close()
+        return False, f"{label}: could not read the PE optional header."
     try:
-        image_base = pe.OPTIONAL_HEADER.ImageBase  # read it before close()
+        image_base = opt.ImageBase
     except Exception as e:
         pe.close()
         return False, f"{label}: could not read the PE optional header ({e})."
@@ -239,7 +278,7 @@ def validate_pe(data, label):
     return True, None
 
 
-def va_to_offset(pe, va):
+def va_to_offset(pe, va) -> int | None:
     rva = va - IMAGE_BASE
     for section in pe.sections:
         start = section.VirtualAddress
@@ -247,6 +286,13 @@ def va_to_offset(pe, va):
         if start <= rva < end:
             return rva - start + section.PointerToRawData
     return None
+
+
+def _checked_offset(pe, va) -> int:
+    off = va_to_offset(pe, va)
+    if off is None:
+        raise RuntimeError(f"VA {hex(va)} is not mapped in this executable")
+    return off
 
 
 def verify_site(data, pe, va, expected, label):
@@ -281,7 +327,7 @@ def neutralize_relocations(data, pe, va, length, label):
                 if rva <= entry.rva < rva + length:
                     conflicts.append(entry)
     for entry in conflicts:
-        file_off = entry.struct.get_file_offset()
+        file_off = _file_offset(entry.struct)
         struct.pack_into("<H", data, file_off, IMAGE_REL_BASED_ABSOLUTE)
     if conflicts:
         print(f"    neutralized {len(conflicts)} relocation entr{'y' if len(conflicts)==1 else 'ies'} in {label}'s patch range")
@@ -289,7 +335,7 @@ def neutralize_relocations(data, pe, va, length, label):
 
 def _rel32_target(data, pe, va, opcode_len):
     """Absolute target of a rel32 call/jump whose opcode is `opcode_len` bytes long."""
-    off = va_to_offset(pe, va)
+    off = _checked_offset(pe, va)
     rel = struct.unpack_from("<i", data, off + opcode_len)[0]
     return va + opcode_len + 4 + rel
 
@@ -309,7 +355,7 @@ def _plugin_call(name, *args, default=None, **kwargs):
     otherwise returns `default`. Only a missing personal_variants.py is tolerated: an ImportError
     raised from inside the plugin is a bug in it and is reported, not swallowed."""
     try:
-        import personal_variants
+        import personal_variants # pyright: ignore[reportMissingImports] (Due to how this is structured, personal_variants.py is optional and not shipped with this repo.)
     except ModuleNotFoundError as e:
         if e.name != "personal_variants":
             raise
@@ -347,21 +393,21 @@ def read_version_marker(data, pe, ptch_section):
     return version or None
 
 
-def add_ptch_section(data):
+def add_ptch_section(data) -> tuple[int, int, int]:
     pe = load_pe(data)
 
     existing_ptch = next((s for s in pe.sections if s.Name.rstrip(b"\x00") == b".ptch"), None)
     if existing_ptch is not None:
         found_version = read_version_marker(data, pe, existing_ptch)
         pe.close()
-        if found_version == PATCHER_VERSION:
+        if found_version == PATCHER_BUILD_ID:
             raise RuntimeError(
-                f"This exe was already patched by this exact version (v{PATCHER_VERSION}) -- nothing to do."
+                f"This exe was already patched by this exact build (v{PATCHER_BUILD_ID}) -- nothing to do."
             )
         elif found_version is not None:
             raise RuntimeError(
-                f"This exe was patched by an older/different version of this tool (v{found_version}); "
-                f"you're running v{PATCHER_VERSION}. Restore from <name>.original-backup and re-run "
+                f"This exe was patched by an older/different build of this tool (v{found_version}); "
+                f"you're running v{PATCHER_BUILD_ID}. Restore from <name>.original-backup and re-run "
                 f"this script to upgrade to the current fixes."
             )
         else:
@@ -373,22 +419,31 @@ def add_ptch_section(data):
                 "want to re-patch from scratch."
             )
 
-    file_header_off = pe.FILE_HEADER.get_file_offset()
-    num_sections_off = file_header_off + pe.FILE_HEADER.__field_offsets__["NumberOfSections"]
-    opt_header_off = pe.OPTIONAL_HEADER.get_file_offset()
-    size_of_image_off = opt_header_off + pe.OPTIONAL_HEADER.__field_offsets__["SizeOfImage"]
+    file_header = getattr(pe, "FILE_HEADER", None)
+    opt_header = getattr(pe, "OPTIONAL_HEADER", None)
+    if file_header is None or opt_header is None:
+        pe.close()
+        raise RuntimeError("Missing PE file/optional headers.")
+
+    file_header_off = _file_offset(file_header)
+    file_offsets = getattr(file_header, "__field_offsets__", None) or {"NumberOfSections": 2}
+    num_sections_off = file_header_off + file_offsets["NumberOfSections"]
+
+    opt_header_off = _file_offset(opt_header)
+    opt_offsets = getattr(opt_header, "__field_offsets__", None) or {"SizeOfImage": 56}
+    size_of_image_off = opt_header_off + opt_offsets["SizeOfImage"]
 
     last_section = pe.sections[-1]
-    last_header_off = last_section.get_file_offset()
+    last_header_off = _file_offset(last_section)
     new_header_off = last_header_off + 40
     first_raw_data_off = min(s.PointerToRawData for s in pe.sections if s.PointerToRawData > 0)
     if new_header_off + 40 > first_raw_data_off:
         pe.close()
         raise RuntimeError("Not enough spare room in the section header table to add .ptch")
 
-    sa = pe.OPTIONAL_HEADER.SectionAlignment
+    sa = int(opt_header.SectionAlignment)
     new_va = ((last_section.VirtualAddress + last_section.Misc_VirtualSize + sa - 1) // sa) * sa
-    new_virtual_size = 0x1000
+    new_virtual_size = 0x2000
     new_size_of_image = ((new_va + new_virtual_size + sa - 1) // sa) * sa
 
     IMAGE_SCN_CNT_CODE = 0x00000020
@@ -418,11 +473,12 @@ def add_ptch_section(data):
     # write cave code into).
     pe2 = load_pe(data)
     ptch_section = [s for s in pe2.sections if s.Name.rstrip(b"\x00") == b".ptch"][0]
-    file_align = pe2.OPTIONAL_HEADER.FileAlignment
-    sec_hdr_off = ptch_section.get_file_offset()
+    opt2 = getattr(pe2, "OPTIONAL_HEADER", None)
+    file_align = int(opt2.FileAlignment) if opt2 is not None else 0x200
+    sec_hdr_off = _file_offset(ptch_section)
     pe2.close()
 
-    CAVE_FILE_SIZE = 0x1000
+    CAVE_FILE_SIZE = 0x2000
     new_raw_data_offset = len(data)
     if new_raw_data_offset % file_align != 0:
         data.extend(b"\x00" * (file_align - (new_raw_data_offset % file_align)))
@@ -434,12 +490,12 @@ def add_ptch_section(data):
     struct.pack_into("<I", data, size_of_raw_off, CAVE_FILE_SIZE)
     struct.pack_into("<I", data, pointer_to_raw_off, new_raw_data_offset)
 
-    version_marker = VERSION_MARKER_PREFIX + PATCHER_VERSION.encode("ascii") + b"\x00"
-    assert len(version_marker) <= VERSION_MARKER_SIZE, "PATCHER_VERSION too long for the reserved marker space"
+    version_marker = VERSION_MARKER_PREFIX + PATCHER_BUILD_ID.encode("ascii") + b"\x00"
+    assert len(version_marker) <= VERSION_MARKER_SIZE, "PATCHER_BUILD_ID too long for the reserved marker space"
     data[new_raw_data_offset:new_raw_data_offset + len(version_marker)] = version_marker
 
     print(f"Added .ptch section: VA {hex(new_va + IMAGE_BASE)}, {CAVE_FILE_SIZE} bytes file-backed at offset {hex(new_raw_data_offset)}")
-    print(f"Embedded version marker: v{PATCHER_VERSION}")
+    print(f"Embedded version marker: v{PATCHER_BUILD_ID}")
     return new_va + IMAGE_BASE, new_raw_data_offset, CAVE_FILE_SIZE
 
 
@@ -645,26 +701,98 @@ def fix_burnvector_strict_compare(data, pe, ptch_va, ptch_off, cave_cursor):
 
 
 # ============================================================
-# Fix 4: switchTravelState per-frame recompute (pure control flow, no cave)
+# Fix 4: switchTravelState off-course check with 0/360 angle wrap
+#
+# Vanilla switchTravelState (0x00517195) checks whether the ship's bearing to
+# the next waypoint differs from wp->targetAngle by more than 45 degrees and
+# calls resetBurnVector() if so.  Previously this fix skipped the entire check
+# to stop log spam, which meant ships that drifted or picked a bad burn angle
+# after hitting a waypoint (e.g. Marco Tran turning 326 deg instead of 240 deg)
+# flew straight through asteroid belts with zero course corrections.
+#
+# Instead, leave 0x00517195 intact and replace 0x00517221..0x00517254 with a
+# position-independent check that:
+#   1) skips recompute when wp->targetAngle < 0 (the -1.0 sentinel),
+#   2) computes diff = abs(wp->targetAngle - bearing),
+#   3) wraps diff to [0, 180] (if diff > 180: diff = 360 - diff), and
+#   4) recomputes only when diff >= 45 degrees.
 # ============================================================
 
-def fix_burnvector_travelstate(data, pe):
-    label = "Burn-vector spam #2 (switchTravelState per-frame recompute)"
-    PATCH_SITE_VA, EXIT_VA = 0x00517195, 0x00517286
+def fix_burnvector_travelstate(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Burn-vector spam #2 (switchTravelState 0/360-wrapped off-course check)"
+    PATCH_SITE_VA = 0x00517221
+    RECOMPUTE_VA = 0x00517254
+    EXIT_VA = 0x00517286
 
-    expected = bytes([0x83, 0xF8, 0x02, 0x0F, 0x85, 0xE8, 0x00, 0x00, 0x00])
+    expected = bytes.fromhex(
+        "f30f104f10f30f101de41763000f2ecb9ff6c4447b1d660f5ac2"
+        "f30f5cc80f57c00f2fc17604f30f59cb0f2f0d281763007232"
+    )
     off = verify_site(data, pe, PATCH_SITE_VA, expected, label)
     if off is None:
         FIXES_SKIPPED.append(label)
-        return
+        return cave_cursor
 
-    redirect = bytearray([0xE9, 0, 0, 0, 0])
-    struct.pack_into("<i", redirect, 1, EXIT_VA - (PATCH_SITE_VA + 5))
+    neutralize_relocations(data, pe, PATCH_SITE_VA, len(expected), label)
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    # xmm1 = wp->targetAngle; if xmm1 < 0.0f -> skip (EXIT_VA)
+    s += bytes.fromhex("f30f104f10")        # movss xmm1, [edi+0x10]
+    s += bytes.fromhex("0f57c0")            # xorps xmm0, xmm0
+    s += bytes.fromhex("0f2fc8")            # comiss xmm1, xmm0
+    jb_exit_1 = len(s)
+    s += b"\x72\x00"                        # jb .exit
+
+    # xmm0 = (float)xmm2 (bearing_to_wp); xmm1 = abs(xmm1 - xmm0)
+    s += bytes.fromhex("660f5ac2")          # cvtpd2ps xmm0, xmm2
+    s += bytes.fromhex("f30f5cc8")          # subss xmm1, xmm0
+    s += bytes.fromhex("0f57c0")            # xorps xmm0, xmm0
+    s += bytes.fromhex("0f2fc1")            # comiss xmm0, xmm1
+    jbe_pos = len(s)
+    s += b"\x76\x00"                        # jbe .pos
+    s += bytes.fromhex("b8000080bf")        # mov eax, -1.0f (0xbf800000)
+    s += bytes.fromhex("660f6ed8")          # movd xmm3, eax
+    s += bytes.fromhex("f30f59cb")          # mulss xmm1, xmm3
+    pos_off = len(s)
+    s[jbe_pos + 1] = pos_off - (jbe_pos + 2)
+
+    # if xmm1 > 180.0f: xmm1 = 360.0f - xmm1
+    s += bytes.fromhex("b800003443")        # mov eax, 180.0f (0x43340000)
+    s += bytes.fromhex("660f6ed8")          # movd xmm3, eax
+    s += bytes.fromhex("0f2fcb")            # comiss xmm1, xmm3
+    jbe_cmp = len(s)
+    s += b"\x76\x00"                        # jbe .cmp45
+    s += bytes.fromhex("b80000b443")        # mov eax, 360.0f (0x43b40000)
+    s += bytes.fromhex("660f6ec0")          # movd xmm0, eax
+    s += bytes.fromhex("f30f5cc1")          # subss xmm0, xmm1
+    s += bytes.fromhex("0f28c8")            # movaps xmm1, xmm0
+    cmp_off = len(s)
+    s[jbe_cmp + 1] = cmp_off - (jbe_cmp + 2)
+
+    # if xmm1 < 45.0f -> .exit; else -> RECOMPUTE_VA
+    s += bytes.fromhex("b800003442")        # mov eax, 45.0f (0x42340000)
+    s += bytes.fromhex("660f6ed8")          # movd xmm3, eax
+    s += bytes.fromhex("0f2fcb")            # comiss xmm1, xmm3
+    jb_exit_2 = len(s)
+    s += b"\x72\x00"                        # jb .exit
+    s += b"\xE9" + struct.pack("<i", RECOMPUTE_VA - (stub_va + len(s) + 5))
+
+    exit_off = len(s)
+    s[jb_exit_1 + 1] = exit_off - (jb_exit_1 + 2)
+    s[jb_exit_2 + 1] = exit_off - (jb_exit_2 + 2)
+    s += b"\xE9" + struct.pack("<i", EXIT_VA - (stub_va + len(s) + 5))
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    redirect = b"\xE9" + struct.pack("<i", stub_va - (PATCH_SITE_VA + 5))
     redirect += b"\x90" * (len(expected) - len(redirect))
     data[off:off + len(expected)] = redirect
 
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
 
 
 # ============================================================
@@ -2180,10 +2308,10 @@ def fix_power_drain_modifier(data, pe, ptch_va, ptch_off, cave_cursor, server=Fa
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(body)] = body
     cave_cursor += len(body)
 
-    off = va_to_offset(pe, TOTAL)
+    off = _checked_offset(pe, TOTAL)
     data[off:off + 5] = b"\xE9" + struct.pack("<i", total_va - (TOTAL + 5))
     for va in CALLS:
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + 5] = b"\xE8" + struct.pack("<i", draw_va - (va + 5))
     print(f"  [OK] {label}")
     applied.append(label)
@@ -2268,7 +2396,7 @@ def fix_pds_torpedoes(data, pe, ptch_va, ptch_off, cave_cursor, server=False):
         return va
 
     def write(va, payload):
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + len(payload)] = payload
 
     filter_va = place(FILTER_CAVE, FILTER_FIXUPS)
@@ -2318,7 +2446,7 @@ def fix_terminal_power_units(data, pe):
         FIXES_SKIPPED.append(label)
         return
     neutralize_relocations(data, pe, CALL, 5, label)
-    off = va_to_offset(pe, CALL)
+    off = _checked_offset(pe, CALL)
     data[off:off + 5] = b"\xE8" + struct.pack("<i", 0x005246B0 - (CALL + 5))
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2348,7 +2476,7 @@ def fix_forced_conversation_first_option(data, pe, ptch_va, ptch_off, cave_curso
     cave += b"\xE9" + struct.pack("<i", CONTINUE - (cave_va + len(cave) + 5))
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
     cave_cursor += len(cave)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 10] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90" * 5
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2381,7 +2509,7 @@ def fix_news_enter_without_selection(data, pe, ptch_va, ptch_off, cave_cursor):
     cave += bytes.fromhex("59" "5D" "C20400")                               # POP ECX / POP EBP / RET 4
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
     cave_cursor += len(cave)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 5] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5))
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2425,7 +2553,7 @@ def fix_pds_hit_chance_label(data, pe, ptch_va, ptch_off, cave_cursor):
     body = HITCHANCE_NEW + b"\x90" * (len(HITCHANCE_ORIGINAL) - len(HITCHANCE_NEW))
     assert len(body) == len(HITCHANCE_ORIGINAL)
     neutralize_relocations(data, pe, SITE, len(body), label)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + len(body)] = body
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2478,7 +2606,7 @@ def fix_pds_panel_name_overflow(data, pe, ptch_va, ptch_off, cave_cursor):
     struct.pack_into("<i", c, fix_pos, fmt_at - (fix_pos - 3))   # EDX = address of the POP
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(c)] = c
     cave_cursor += len(c)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 5] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5))
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2522,7 +2650,7 @@ def fix_autopilot_overshoot(data, pe, ptch_va, ptch_off, cave_cursor, server=Fal
     body += b"\xE9" + struct.pack("<i", BACK - (cave_va + len(body) + 5))
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(body)] = body
     cave_cursor += len(body)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 0x1E] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90" * (0x1E - 5)
     print(f"  [OK] {label}")
     applied.append(label)
@@ -2556,7 +2684,7 @@ def fix_nav_jump_range_efficiency(data, pe, ptch_va, ptch_off, cave_cursor):
     c += b"\xE9" + struct.pack("<i", TOO_FAR - (cave_va + len(c) + 5))        # out of range
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(c)] = c
     cave_cursor += len(c)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 13] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90" * 8
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2592,7 +2720,7 @@ def fix_autopilot_cruise_burn(data, pe, ptch_va, ptch_off, cave_cursor, server=F
     c += b"\xE9" + struct.pack("<i", ON - (cave_va + len(c) + 5))            # otherwise as before
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(c)] = c
     cave_cursor += len(c)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 14] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90" * 9
     print(f"  [OK] {label}")
     applied.append(label)
@@ -2639,13 +2767,13 @@ def fix_autopilot_overshoot_stop(data, pe, ptch_va, ptch_off, cave_cursor, serve
     if verify_site(data, pe, ALLSTOP, bytes.fromhex("558BEC83EC2456 8BF1E8".replace(" ", "")), label + " (Ship::allStop)") is None:
         return bail(label, cave_cursor, server)
     neutralize_relocations(data, pe, OVER, 17, label)
-    off = va_to_offset(pe, OVER)
+    off = _checked_offset(pe, OVER)
     code = bytes.fromhex("83C408") + b"\x90" * 7 + bytes.fromhex("8BCF") + b"\xE8"
     code += struct.pack("<i", ALLSTOP - (OVER + len(code) + 4))
     assert len(code) == 17
     data[off:off + 17] = code
     # the 0.3f the arrival test already uses; the operand keeps its base-relocation entry (still an image address)
-    off = va_to_offset(pe, HALT + 4)
+    off = _checked_offset(pe, HALT + 4)
     data[off:off + 4] = struct.pack("<I", C03)
     print(f"  [OK] {label}")
     applied.append(label)
@@ -2709,7 +2837,7 @@ def fix_module_id_alias(data, pe, ptch_va, ptch_off, cave_cursor, server=False):
         c[pos] = rel
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(c)] = c
     neutralize_relocations(data, pe, HOOK, 7, label)
-    off = va_to_offset(pe, HOOK)
+    off = _checked_offset(pe, HOOK)
     data[off:off + 7] = b"\xE9" + struct.pack("<i", cave_va - (HOOK + 5)) + b"\x90\x90"
     print(f"  [OK] {label}")
     applied.append(label)
@@ -2755,7 +2883,7 @@ def fix_weapon_spinup(data, pe, ptch_va, ptch_off, cave_cursor, server=False):
     stub += b"\x90" * (-len(stub) % 4)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(stub)] = stub
     for va in sites:
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off + 1: off + 5] = struct.pack("<i", cave_va - (va + 5))
     print(f"  [OK] {label}")
     applied.append(label)
@@ -2790,7 +2918,7 @@ def fix_shop_stat_labels(data, pe, ptch_va, ptch_off, cave_cursor):
             FIXES_SKIPPED.append(label)
             return cave_cursor
     for va, old, new in SHOP_LABELS:
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + len(new)] = new
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -2823,7 +2951,7 @@ def fix_jump_range_rating(data, pe, ptch_va, ptch_off, cave_cursor):
             FIXES_SKIPPED.append(label)
             return cave_cursor
         addr = struct.unpack_from("<I", data, off + 3)[0]
-        got = struct.unpack("<f", data[va_to_offset(pe, addr):va_to_offset(pe, addr) + 4])[0]
+        got = struct.unpack("<f", data[_checked_offset(pe, addr):_checked_offset(pe, addr) + 4])[0]
         if got != old:
             print(f"  [SKIP] {label}: constant at {addr:#x} is {got}, expected {old}")
             FIXES_SKIPPED.append(label)
@@ -2839,7 +2967,7 @@ def fix_jump_range_rating(data, pe, ptch_va, ptch_off, cave_cursor):
         assert len(stub) == 20
         cave += stub
         neutralize_relocations(data, pe, va, 7, label)
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + 7] = b"\xE8" + struct.pack("<i", cave_va - (va + 5)) + b"\x90\x90"
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
     print(f"  [OK] {label}")
@@ -2871,7 +2999,7 @@ def fix_solar_range_rating(data, pe, ptch_va, ptch_off, cave_cursor):
             FIXES_SKIPPED.append(label)
             return cave_cursor
         addr = struct.unpack_from("<I", data, off + 3)[0]
-        got = struct.unpack("<f", data[va_to_offset(pe, addr):va_to_offset(pe, addr) + 4])[0]
+        got = struct.unpack("<f", data[_checked_offset(pe, addr):_checked_offset(pe, addr) + 4])[0]
         if abs(got - old) > 1e-6:
             print(f"  [SKIP] {label}: constant at {addr:#x} is {got}, expected {old}")
             FIXES_SKIPPED.append(label)
@@ -2890,7 +3018,7 @@ def fix_solar_range_rating(data, pe, ptch_va, ptch_off, cave_cursor):
         stub += bytes.fromhex("58" "C3") + struct.pack("<f", new)     # pop eax ; ret ; the constant
         cave += stub
         neutralize_relocations(data, pe, va, 7, label)
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + 7] = b"\xE8" + struct.pack("<i", cave_va - (va + 5)) + b"\x90\x90"
     cave_va = ptch_va + cave_cursor + len(cave)
     stub = bytearray(bytes.fromhex("50" "E800000000" "58"))
@@ -2903,7 +3031,7 @@ def fix_solar_range_rating(data, pe, ptch_va, ptch_off, cave_cursor):
     stub += struct.pack("<f", last_new)
     assert len(stub) == 27 and len(stub) - 4 == 23
     cave += stub
-    off = va_to_offset(pe, last_va)
+    off = _checked_offset(pe, last_va)
     data[off:off + 5] = b"\xE8" + struct.pack("<i", cave_va - (last_va + 5))
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
     print(f"  [OK] {label}")
@@ -2949,7 +3077,7 @@ def fix_sensor_ratings(data, pe, ptch_va, ptch_off, cave_cursor):
             FIXES_SKIPPED.append(label)
             return cave_cursor
         addr = struct.unpack_from("<I", data, off + 3)[0]
-        got = struct.unpack("<f", data[va_to_offset(pe, addr):va_to_offset(pe, addr) + 4])[0]
+        got = struct.unpack("<f", data[_checked_offset(pe, addr):_checked_offset(pe, addr) + 4])[0]
         if abs(got - old) > 1e-5:
             print(f"  [SKIP] {label}: constant at {addr:#x} is {got}, expected {old}")
             FIXES_SKIPPED.append(label)
@@ -2968,7 +3096,7 @@ def fix_sensor_ratings(data, pe, ptch_va, ptch_off, cave_cursor):
         stub += bytes.fromhex("58" "C3") + struct.pack("<f", new)     # pop eax ; ret ; the constant
         cave += stub
         neutralize_relocations(data, pe, va, 7, label)
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + 7] = b"\xE8" + struct.pack("<i", cave_va - (va + 5)) + b"\x90\x90"
     # the sensor's Range line becomes "Soft. Ver.: <softwareversion>": the argument is the int at class+0xB0 instead of
     # the float at +0x108 widened to a double (the 8-byte argument slot stays), and the format string is ours.
@@ -2977,9 +3105,9 @@ def fix_sensor_ratings(data, pe, ptch_va, ptch_off, cave_cursor):
     cave += SENSOR_VERSION_FMT
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
     neutralize_relocations(data, pe, SENSOR_RANGE_ARGS, len(SENSOR_RANGE_ARGS_OLD), label)
-    off = va_to_offset(pe, SENSOR_RANGE_ARGS)
+    off = _checked_offset(pe, SENSOR_RANGE_ARGS)
     data[off:off + 22] = bytes.fromhex("8B91B0000000" "8D45D8" "83EC08" "891424") + b"\x90" * 7
-    off = va_to_offset(pe, SENSOR_RANGE_PUSH + 1)
+    off = _checked_offset(pe, SENSOR_RANGE_PUSH + 1)
     data[off:off + 4] = struct.pack("<I", fmt_va)
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3013,7 +3141,7 @@ def fix_mail_select_out_of_range(data, pe, ptch_va, ptch_off, cave_cursor):
     cave += bytes.fromhex("8BE5" "5D" "C20400")                             # MOV ESP,EBP / POP EBP / RET 4
     neutralize_relocations(data, pe, SITE, 5, label)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 5] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5))
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3043,7 +3171,7 @@ def fix_config_blank_line_log(data, pe, ptch_va, ptch_off, cave_cursor):
     cave += b"\x0F\x82" + struct.pack("<i", PUSH_EDI - (cave_va + len(cave) + 6))   # JB  (was: JB +2)
     cave += b"\xE9" + struct.pack("<i", MOVE_EDI - (cave_va + len(cave) + 5))        # fall through to MOV EDI,[EDI]
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 6] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90"
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3079,7 +3207,7 @@ def fix_eng_move_empty_slot(data, pe, ptch_va, ptch_off, cave_cursor):
     cave += b"\xE9" + struct.pack("<i", BACK - (cave_va + len(cave) + 5))             # JMP back
     neutralize_relocations(data, pe, SITE, 6, label)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 6] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90"
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3117,7 +3245,7 @@ def fix_behaviour_uninitialised_stealth(data, pe, ptch_va, ptch_off, cave_cursor
     c += b"\xE9" + _rel32(cave_va, len(c), SITE + 10, 1)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(c)] = c
     cave_cursor += len(c)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 10] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90" * 5
     print(f"  [OK] {label}")
     applied.append(label)
@@ -3187,6 +3315,10 @@ def fix_station_to_ship_crash(data, pe, ptch_va, ptch_off, cave_cursor):
     off_rl_late = verify_site(data, pe, RL_LATE_SITE_VA, exp_rl_late, label + " (runLogic post-render site)")
     if None in (off_upd, off_fade, off_rl_early, off_rl_late):
         return bail(label, cave_cursor)
+    assert off_upd is not None
+    assert off_fade is not None
+    assert off_rl_early is not None
+    assert off_rl_late is not None
 
     for site, length in ((UPD_SITE_VA, 6), (FADE_CALL_SITE_VA, 5), (RL_EARLY_JNE_VA, 6), (RL_LATE_SITE_VA, 12)):
         neutralize_relocations(data, pe, site, length, label)
@@ -3307,7 +3439,7 @@ def fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor,
             skipped.append(label)
             return cave_cursor
     for name, (client_va, server_va, expected, new) in FREE_PERMISSION_SITES.items():
-        off = va_to_offset(pe, server_va if server else client_va)
+        off = _checked_offset(pe, server_va if server else client_va)
         data[off:off + len(expected) // 2] = bytes.fromhex(new)
     print(f"  [OK] {label}")
     applied.append(label)
@@ -3340,7 +3472,7 @@ def fix_depot_hail(data, pe, ptch_va, ptch_off, cave_cursor):
     cave += b"\x90" * (-len(cave) % 4)
     neutralize_relocations(data, pe, DEPOT_HAIL_SITE, 5, label)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(cave)] = cave
-    off = va_to_offset(pe, DEPOT_HAIL_SITE)
+    off = _checked_offset(pe, DEPOT_HAIL_SITE)
     data[off:off + 5] = b"\xE9" + struct.pack("<i", cave_va - (DEPOT_HAIL_SITE + 5))
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3376,12 +3508,1263 @@ def fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor):
     for (va, text), str_va in zip(SPINUP_LABEL_SITES, strings):
         # The `push imm32` already carries a base relocation (it pointed at the old string); that entry is KEPT, so the
         # loader rebases our string address under ASLR exactly as it did the original one.
-        off = va_to_offset(pe, va)
+        off = _checked_offset(pe, va)
         data[off:off + 7] = b"\x6A" + bytes([len(text)]) + b"\x68" + struct.pack("<I", str_va)
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
     return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: rename the "Brand New" module config display string to "Basic" (Issue #73).
+#
+# Both module config display tables in .rdata (0x5df96c used by TradeEngine::resetModuleFilter /
+# getModuleStatus / populateMechanicModules, and 0x5dfb70 used by TradeLocation::addRandomModules)
+# point to 0x60c78c (`%Brand New). The armaments string at 0x60e824 (`0Brand New, paired with
+# Second Hand in TradeEngine::populateMechanicArmaments) is separate and left untouched.
+# ============================================================
+
+
+def fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Module config label: 'Brand New' -> 'Basic'"
+    va = 0x0060C78C
+    old = b"`%Brand New\x00"
+    new = b"`%Basic\x00\x00\x00\x00\x00"
+    assert len(old) == len(new)
+    if verify_site(data, pe, va, old, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+    off = _checked_offset(pe, va)
+    data[off:off + len(new)] = new
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor
+
+
+# ============================================================
+# Fix: replace Main Menu "News" 1.0.8 build notes with ois-patcher notes.
+#
+# assets/ui_mainmenu.txt renders VERSION_NOTES, which points to a 1139-byte (+ NUL = 1140)
+# string in .rdata (Steam 0x617bd8 / GOG 0x616a68) referenced at 0x4edb04 / 0x4edad4.
+# ============================================================
+
+VERSION_NOTES_SLOT_SIZE = 1140
+VERSION_NOTES_FMT_SLOT_SIZE = 420
+
+
+def build_version_notes_text(version: str = PATCHER_VERSION) -> bytes:
+    """Format in-game Main Menu News text using OIS color codes (`%, `7)."""
+    text = (
+        f"`%ois-patcher v{version}\n\n"
+        "`%Latest Fixes\n"
+        "`7 - EMCON deactivation now restores IFF if active before\n"
+        "`7 - Docking with an open disconnected module keeps it off\n"
+        "`7 - Connecting an open external module now shows a warning\n"
+        "`7 - News highlights the first article on first open\n"
+        "`7 - Helm Dock Con buttons appear on first boarding\n"
+        "`7 - Module configs, emails and Brand New -> Basic fixes\n\n"
+        "`%GUI Launcher and Update Checker\n"
+        "`7Run ois_launcher.py (or launch_patcher_linux.sh /\n"
+        "`7launch_patcher_windows.bat) for GUI update checks and changelog"
+    )
+    encoded = text.encode("ascii")
+    assert len(encoded) < VERSION_NOTES_SLOT_SIZE, (
+        f"VERSION_NOTES text too long ({len(encoded)} >= {VERSION_NOTES_SLOT_SIZE})"
+    )
+    return encoded.ljust(VERSION_NOTES_SLOT_SIZE, b"\x00")
+
+
+def build_version_notes_format() -> bytes:
+    """Format the outer News welcome/links wrapper (%s = VERSION_NOTES_TEXT)."""
+    text = (
+        "`7Objects in Space - Unofficial Bugfix Patch\n\n"
+        "`7Report bugs, view changelog, or get updates on GitHub:\n"
+        "`%%github.com/l33way/ois-patcher`7\n"
+        "`%%github.com/Voidless7125/ois-patcher`7\n\n"
+        "%s\n\n"
+        "`7Thanks for playing - and happy flying!"
+    )
+    encoded = text.encode("ascii")
+    assert len(encoded) < VERSION_NOTES_FMT_SLOT_SIZE, (
+        f"VERSION_NOTES format too long ({len(encoded)} >= {VERSION_NOTES_FMT_SLOT_SIZE})"
+    )
+    return encoded.ljust(VERSION_NOTES_FMT_SLOT_SIZE, b"\x00")
+
+
+def fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = f"Main menu News notes: 'Version 1.0.8' -> 'ois-patcher v{PATCHER_VERSION}'"
+    va = 0x00617BD8
+    fmt_va = 0x00618050
+    btn_len_va = 0x005299D3
+    btn_va = 0x005299E3
+    btn_str_va = 0x00620D94
+    old_prefix = b"`%Version 1.0.8\n\n`%Linux\n"
+    old_fmt_prefix = b"`7Hi and welcome to Objects in Space!\n\n`7For direct support"
+    old_btn_bytes = b"\x68" + struct.pack("<I", btn_str_va)
+    if (verify_site(data, pe, va, old_prefix, f"{label} (body)") is None
+            or verify_site(data, pe, fmt_va, old_fmt_prefix, f"{label} (header)") is None
+            or verify_site(data, pe, btn_len_va, b"\x6A\x04", f"{label} (button len)") is None
+            or verify_site(data, pe, btn_va, old_btn_bytes, f"{label} (button)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+    new_blob = build_version_notes_text(PATCHER_VERSION)
+    new_fmt = build_version_notes_format()
+    new_btn_label = b"News [NEW!]\x00"
+    off = _checked_offset(pe, va)
+    fmt_off = _checked_offset(pe, fmt_va)
+    btn_len_off = _checked_offset(pe, btn_len_va)
+    btn_off = _checked_offset(pe, btn_va)
+    cave_str_va = ptch_va + cave_cursor
+    data[off:off + len(new_blob)] = new_blob
+    data[fmt_off:fmt_off + len(new_fmt)] = new_fmt
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(new_btn_label)] = new_btn_label
+    data[btn_len_off:btn_len_off + 2] = b"\x6A" + bytes([len(new_btn_label) - 1])
+    data[btn_off:btn_off + 5] = b"\x68" + struct.pack("<I", cave_str_va)
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(new_btn_label)
+
+
+def fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor):
+    """Rename Main Menu Options to 'Options [NEW!]' and wire up SKIP_INTRO / ALWAYS_SHOW_MENU / ALTERNATE_TEXT."""
+    label = "Options menu: 'Options [NEW!]' + Skip Intro / Always Show Menu / Alt Text toggles"
+    btn_len_va = 0x00529B47
+    btn_va = 0x00529B57
+    btn_str_va = 0x00620D78
+    str_hook_va = 0x004DCE85
+    str_loop_va = 0x004DCE50
+    str_ret_va = 0x004DCE8C
+    bool_hook_va = 0x004DCEE0
+    bool_resume_va = 0x004DCEEA
+    bool_default_va = 0x004DD19B
+    va_skipintro = 0x0065D509
+    va_alwaysshow = 0x0065D505
+    va_alttext = 0x0065D508
+
+    old_btn = b"\x68" + struct.pack("<I", btn_str_va)
+    old_str_hook = bytes.fromhex("83fe437cc633f6")
+    old_bool_hook = b"\x49\x83\xF9\x41\x0F\x87" + struct.pack("<i", bool_default_va - (bool_hook_va + 10))
+    if (verify_site(data, pe, btn_len_va, b"\x6A\x07", f"{label} (button len)") is None
+            or verify_site(data, pe, btn_va, old_btn, f"{label} (button)") is None
+            or verify_site(data, pe, str_hook_va, old_str_hook, f"{label} (str_to_id)") is None
+            or verify_site(data, pe, bool_hook_va, old_bool_hook, f"{label} (get_bool_ptr)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    base_va = ptch_va + cave_cursor
+    cave = bytearray()
+
+    def _emit_str(raw: bytes) -> int:
+        va = base_va + len(cave)
+        cave.extend(raw)
+        return va
+
+    btn_label_va = _emit_str(b"Options [NEW!]\x00")
+    s_skip_va = _emit_str(b"SKIP_INTRO\x00")
+    s_always_va = _emit_str(b"ALWAYS_SHOW_MENU\x00")
+    s_alt_va = _emit_str(b"ALTERNATE_TEXT\x00")
+
+    # _cstr_eq(ecx=a, edx=b) -> al=1 if equal else 0; preserves ecx, esi, ebx, edi, ebp
+    cstr_eq_va = base_va + len(cave)
+    cave.extend(bytes.fromhex(
+        "5152"          # push ecx; push edx
+        "8a01"          # mov al, [ecx]
+        "3a02"          # cmp al, [edx]
+        "7508"          # jne +8 (.ne)
+        "84c0"          # test al, al
+        "7409"          # jz +9 (.eq)
+        "4142"          # inc ecx; inc edx
+        "ebf2"          # jmp -14 (.loop)
+        "32c05a59c3"    # .ne: xor al, al; pop edx; pop ecx; ret
+        "b0015a59c3"    # .eq: mov al, 1; pop edx; pop ecx; ret
+    ))
+
+    # cave_str_to_id: extends 0x4dce85 loop tail
+    cave_str_va = base_va + len(cave)
+    cave.extend(b"\x83\xFE\x43")  # cmp esi, 0x43
+    cave.extend(b"\x0F\x8C" + struct.pack("<i", str_loop_va - (base_va + len(cave) + 6)))
+    cave.extend(bytes.fromhex("8d4d0883fb100f43cf"))  # lea ecx,[ebp+8]; cmp ebx,0x10; cmovae ecx,edi
+
+    for str_va, id_val in ((s_skip_va, 0x43), (s_always_va, 0x44), (s_alt_va, 0x45)):
+        # PIC: call $+5; pop edx; add edx, (str_va - .pic)
+        cave.extend(b"\xE8\x00\x00\x00\x00")
+        pic_va = base_va + len(cave)
+        cave.extend(b"\x5A\x81\xC2" + struct.pack("<i", str_va - pic_va))
+        cave.extend(b"\xE8" + struct.pack("<i", cstr_eq_va - (base_va + len(cave) + 5)))
+        cave.extend(b"\x84\xC0\x74\x0A")  # test al, al; jz +10
+        cave.extend(b"\xBE" + struct.pack("<I", id_val))  # mov esi, id_val
+        cave.extend(b"\xE9" + struct.pack("<i", str_ret_va - (base_va + len(cave) + 5)))
+
+    cave.extend(b"\x33\xF6")  # xor esi, esi
+    cave.extend(b"\xE9" + struct.pack("<i", str_ret_va - (base_va + len(cave) + 5)))
+
+    # cave_get_bool_ptr: extends 0x4dcee0 switch (PIC)
+    cave_bool_va = base_va + len(cave)
+    for id_val, target_va in ((0x43, va_skipintro), (0x44, va_alwaysshow), (0x45, va_alttext)):
+        # cmp ecx, id_val; jne +12 (skips call(5)+pop(1)+add(5)+ret(1) = 12 bytes)
+        cave.extend(bytes([0x83, 0xF9, id_val, 0x75, 0x0C]))
+        cave.extend(b"\xE8\x00\x00\x00\x00")
+        pic_va = base_va + len(cave)
+        cave.extend(b"\x58\x05" + struct.pack("<i", target_va - pic_va) + b"\xC3")  # pop eax; add eax, delta; ret
+
+    cave.extend(b"\x49\x83\xF9\x41")  # dec ecx; cmp ecx, 0x41
+    cave.extend(b"\x0F\x87" + struct.pack("<i", bool_default_va - (base_va + len(cave) + 6)))
+    cave.extend(b"\xE9" + struct.pack("<i", bool_resume_va - (base_va + len(cave) + 5)))
+
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
+
+    btn_len_off = _checked_offset(pe, btn_len_va)
+    btn_off = _checked_offset(pe, btn_va)
+    str_off = _checked_offset(pe, str_hook_va)
+    bool_off = _checked_offset(pe, bool_hook_va)
+    data[btn_len_off:btn_len_off + 2] = b"\x6A\x0E"
+    data[btn_off:btn_off + 5] = b"\x68" + struct.pack("<I", btn_label_va)
+    data[str_off:str_off + 7] = b"\xE9" + struct.pack("<i", cave_str_va - (str_hook_va + 5)) + b"\x90\x90"
+    data[bool_off:bool_off + 10] = b"\xE9" + struct.pack("<i", cave_bool_va - (bool_hook_va + 5)) + b"\x90" * 5
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(cave)
+
+
+# ============================================================
+# Fix: turning off EMCON restores IFF if it was active before EMCON (Issue #39).
+#
+# ShipInterface::doActiveEMCONMode clears SystemManager::iffActive (byte [esi+0x40]+0x34) without saving
+# whether IFF was on, so doDeactivateEMCONMode leaves IFF off.  Save the previous state in a 1-byte
+# static in .ptch (addressed PIC via call $+5 / pop) and restore it when deactivating EMCON.  Client only.
+# ============================================================
+
+
+def fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "EMCON deactivation restores IFF if it was active before EMCON"
+    ACTIVE_SITE = 0x004E0026      # mov eax,[esi+0x40]; push -1; push 3
+    DEACT_SITE = 0x004E015E       # mov ecx,[esi+0x40]; xor edi,edi
+    if (verify_site(data, pe, ACTIVE_SITE, bytes.fromhex("8B46406AFF6A03"), f"{label} (activate)") is None
+            or verify_site(data, pe, DEACT_SITE, bytes.fromhex("8B4E4033FF"), f"{label} (deactivate)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    saved_iff_va = ptch_va + cave_cursor
+    save_stub_va = saved_iff_va + 4
+
+    save_stub = bytearray()
+    save_stub += bytes.fromhex("8B46408A5034E80000000059")
+    base_va = save_stub_va + len(save_stub) - 1
+    save_stub += b"\x88\x91" + struct.pack("<i", saved_iff_va - base_va)
+    save_stub += bytes.fromhex("6AFF6A03")
+    save_stub += b"\xE9" + struct.pack("<i", (ACTIVE_SITE + 7) - (save_stub_va + len(save_stub) + 5))
+
+    restore_stub_va = save_stub_va + len(save_stub)
+    restore_stub = bytearray()
+    restore_stub += bytes.fromhex("8B4E40E80000000058")
+    base2_va = restore_stub_va + len(restore_stub) - 1
+    disp2 = struct.pack("<i", saved_iff_va - base2_va)
+    restore_stub += b"\x8A\x90" + disp2
+    restore_stub += bytes.fromhex("84D2740B")
+    restore_stub += b"\xC6\x80" + disp2 + b"\x00"
+    restore_stub += bytes.fromhex("C6413401")
+    restore_stub += bytes.fromhex("33FF")
+    restore_stub += b"\xE9" + struct.pack("<i", (DEACT_SITE + 5) - (restore_stub_va + len(restore_stub) + 5))
+
+    blob = bytes(4) + save_stub + restore_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_act = _checked_offset(pe, ACTIVE_SITE)
+    data[off_act:off_act + 7] = b"\xE9" + struct.pack("<i", save_stub_va - (ACTIVE_SITE + 5)) + b"\x90\x90"
+    off_deact = _checked_offset(pe, DEACT_SITE)
+    data[off_deact:off_deact + 5] = b"\xE9" + struct.pack("<i", restore_stub_va - (DEACT_SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: docking no longer force-connects disconnected or open modules (Issue #62).
+#
+# Ship::setDocked unconditionally loops over every ShipModule and calls connectToShip (0x4aeb30 client /
+# 0x4ae9f0 server) whenever stayInEmcon is false -- even if the ship was not in EMCON, or if a module
+# is open in engineering (shield [ecx+0x63]!=0, panel [ecx+0x1c]!=0, or any bolt [ecx+0x1e..0x21]==0).
+# Only run the EMCON-restore loop when the ship was actually in EMCON, and skip open modules.
+# ============================================================
+
+
+def fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=False):
+    label = "Docking does not force-connect disconnected or open modules"
+    if server:
+        CHECK_SITE, SKIP_TARGET, CALL_SITE, CONNECT_FN = 0x005119E2, 0x00511A21, 0x00511A0B, 0x004AE9F0
+        exp_check = bytes.fromhex("8A5D1084DB7538")
+    else:
+        CHECK_SITE, SKIP_TARGET, CALL_SITE, CONNECT_FN = 0x00512265, 0x005122A8, 0x00512290, 0x004AEB30
+        exp_check = bytes.fromhex("8A5D1084DB753C")
+    if (verify_site(data, pe, CHECK_SITE, exp_check, f"{label} (emcon check)") is None
+            or verify_site(data, pe, CALL_SITE, b"\xE8" + struct.pack("<i", CONNECT_FN - (CALL_SITE + 5)),
+                           f"{label} (connect call)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    emcon_stub_va = ptch_va + cave_cursor
+    emcon_stub = bytearray()
+    emcon_stub += bytes.fromhex("8A5D1084DB0F85")
+    emcon_stub += struct.pack("<i", SKIP_TARGET - (emcon_stub_va + len(emcon_stub) + 4))
+    emcon_stub += bytes.fromhex("80BEE4000000000F84")
+    emcon_stub += struct.pack("<i", SKIP_TARGET - (emcon_stub_va + len(emcon_stub) + 4))
+    emcon_stub += b"\xE9" + struct.pack("<i", (CHECK_SITE + 7) - (emcon_stub_va + len(emcon_stub) + 5))
+
+    guard_stub_va = emcon_stub_va + len(emcon_stub)
+    guard_stub = bytearray()
+    guard_stub += bytes.fromhex("80796300751A80791C00751433C0807C011E00740B4083F8047CF3")
+    guard_stub += b"\xE9" + struct.pack("<i", CONNECT_FN - (guard_stub_va + len(guard_stub) + 5))
+    guard_stub += bytes.fromhex("C20400")
+
+    blob = emcon_stub + guard_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_chk = _checked_offset(pe, CHECK_SITE)
+    data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", emcon_stub_va - (CHECK_SITE + 5)) + b"\x90\x90"
+    off_call = _checked_offset(pe, CALL_SITE)
+    data[off_call:off_call + 5] = b"\xE8" + struct.pack("<i", guard_stub_va - (CALL_SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: News list highlights the first article on initial open (Issue #47).
+#
+# EmailManager::showNews passes `this->currentNewsIndex` (`[esi]`, which starts at -1) as
+# TextEngine::showList's `selectedIndex` parameter.  When `selectedIndex == -1`, showList leaves
+# `TextEngine::selectedListItem` untouched (-1), so no star marker appears and Enter errors out.
+# Clamp negative `selectedIndex` to 0 so the first article is selected on initial open while
+# preserving the index when returning from reading a later article.  Client only.
+# ============================================================
+
+
+def fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "News list selects the first article on initial open"
+    SITE = 0x004B5823             # lea eax,[ebp-0x4c]; push dword ptr [esi]
+    if verify_site(data, pe, SITE, bytes.fromhex("8D45B4FF36"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    # stub:
+    #   mov eax, [esi]          (currentNewsIndex; may be -1 or >= count if uninitialized/stale)
+    #   mov ecx, [esi+0x38]
+    #   sub ecx, [esi+0x34]
+    #   sar ecx, 2              (article count)
+    #   cmp eax, ecx            (unsigned: catches both < 0 and >= count)
+    #   jb ok
+    #   xor eax, eax
+    # ok:
+    #   pop edx
+    #   push eax
+    #   lea eax, [ebp-0x4c]
+    #   jmp edx
+    stub = bytes.fromhex("8B068B4E382B4E34C1F9023BC1720233C05A508D45B4FFE2")
+    blob = stub + b"\x90" * (-len(stub) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 5] = b"\xE8" + struct.pack("<i", stub_va - (SITE + 5))
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: disable/grey out Connect button while a module is open in Engineering (Issue #67).
+#
+# ShipData::checkPwrCurrentModuleOff (PWR_CURRENT_MODULE_OFF) only checked `[eax+0x63] == 0`
+# (disconnected), unlike checkEngModuleCanBeConnected which also requires the front panel
+# `[eax+0x1c] == 0` and all 4 bolts `[eax+0x1e..0x21] != 0`.  Checking those same conditions here
+# causes ui_generic.txt's existing `greyedbutton` (!PWR_CURRENT_MODULE_OFF) to disable Connect
+# whenever the module is open or unbolted.  Client only.
+# ============================================================
+
+
+def fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Power/Connect button stays greyed out while module is open in Engineering"
+    SITE = 0x004D3AD3             # cmp byte [eax+0x63], 0; sete bl; jmp 0x4d3ade
+    if verify_site(data, pe, SITE, bytes.fromhex("807863000F94C3EB02"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    # stub (eax = ShipModule*):
+    #   cmp byte [eax+0x63], 0 / jne off_fail
+    #   cmp byte [eax+0x1c], 0 / jne off_fail
+    #   xor ecx, ecx
+    # loop:
+    #   cmp byte [eax+ecx+0x1e], 0 / je off_fail
+    #   inc ecx / cmp ecx, 4 / jl loop
+    #   mov bl, 1 / jmp SITE + 9
+    # off_fail:
+    #   xor bl, bl / jmp SITE + 9
+    stub = bytearray()
+    stub += bytes.fromhex("80786300751C80781C00751633C9807C081E00740D4183F9047CF3B301")
+    stub += b"\xE9" + struct.pack("<i", (SITE + 9) - (stub_va + len(stub) + 5))
+    off_fail_off = len(stub)
+    stub += bytes.fromhex("32DB")
+    stub += b"\xE9" + struct.pack("<i", (SITE + 9) - (stub_va + len(stub) + 5))
+    assert stub[5] == off_fail_off - 6 and stub[11] == off_fail_off - 12 and stub[20] == off_fail_off - 21
+
+    blob = bytes(stub) + b"\x90" * (-len(stub) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 9] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90\x90\x90\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: rebuild TopBar tabs when tab visibility changes without invalidating the active tab (Issue #48).
+#
+# RoomObject::recheckTabs updates each tab's `valid` byte ([ebx+ecx+0x4]) and only calls
+# resetScreen/resetTopBars if the *active* tab became invalid.  When other tabs (e.g. Helm,
+# Weapons, Cargo) become valid while the active tab (e.g. Dock Con) stays valid, recheckTabs
+# returns without rebuilding TopBar, leaving the monitor showing only one tab until clicked twice.
+# Track a `changed` flag in [ebp-0x5] (unused stack space from `sub esp, 0xc`) and call
+# RoomObject::resetTopBars(false) whenever any tab's visibility changed.  Client only.
+# ============================================================
+
+
+def fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Screen tabs rebuild TopBar when tab visibility changes"
+    INIT_SITE = 0x0053DB95        # mov edi,[esi+0x394]; xor ecx,ecx
+    CHG_SITE = 0x0053DC0D         # cmp al,[ebx+ecx+0x4]; je +4; mov [ebx+ecx+0x4],al
+    CHK_SITE = 0x0053DC4C         # cmp byte [edi+eax*8+0x4],0; jne 0x53dcc6
+    NULL_SITE = 0x0053D3D0        # mov eax,[esi]; mov edi,[eax+0x17c] (null-deref if tab screen is NULL)
+    NULL_SKIP = 0x0053D493
+    DONE_TARGET = 0x0053DCC6
+    RESET_TOPBARS = 0x0053D390
+    if (verify_site(data, pe, INIT_SITE, bytes.fromhex("8BBE9403000033C9"), f"{label} (init)") is None
+            or verify_site(data, pe, CHG_SITE, bytes.fromhex("3A440B04740488440B04"), f"{label} (change)") is None
+            or verify_site(data, pe, CHK_SITE, bytes.fromhex("807CC704007573"), f"{label} (check)") is None
+            or verify_site(data, pe, NULL_SITE, bytes.fromhex("8B068BB87C010000"), f"{label} (null guard)") is None):
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    init_va = ptch_va + cave_cursor
+    init_stub = bytearray(bytes.fromhex("C645FB008BBE9403000033C9"))
+    init_stub += b"\xE9" + struct.pack("<i", (INIT_SITE + 8) - (init_va + len(init_stub) + 5))
+
+    chg_va = init_va + len(init_stub)
+    chg_stub = bytearray(bytes.fromhex("3A440B040F84"))
+    chg_stub += struct.pack("<i", (CHG_SITE + 10) - (chg_va + len(chg_stub) + 4))
+    chg_stub += bytes.fromhex("88440B04C645FB01")
+    chg_stub += b"\xE9" + struct.pack("<i", (CHG_SITE + 10) - (chg_va + len(chg_stub) + 5))
+
+    chk_va = chg_va + len(chg_stub)
+    chk_stub = bytearray(bytes.fromhex("807CC704000F84"))
+    chk_stub += struct.pack("<i", (CHK_SITE + 7) - (chk_va + len(chk_stub) + 4))
+    chk_stub += bytes.fromhex("807DFB000F84")
+    chk_stub += struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 4))
+    chk_stub += bytes.fromhex("6A008BCE")
+    chk_stub += b"\xE8" + struct.pack("<i", RESET_TOPBARS - (chk_va + len(chk_stub) + 5))
+    chk_stub += b"\xE9" + struct.pack("<i", DONE_TARGET - (chk_va + len(chk_stub) + 5))
+
+    null_va = chk_va + len(chk_stub)
+    null_stub = bytearray(bytes.fromhex("8B0685C00F84"))
+    null_stub += struct.pack("<i", NULL_SKIP - (null_va + len(null_stub) + 4))
+    null_stub += bytes.fromhex("8BB87C010000")
+    null_stub += b"\xE9" + struct.pack("<i", (NULL_SITE + 8) - (null_va + len(null_stub) + 5))
+
+    blob = init_stub + chg_stub + chk_stub + null_stub
+    blob += b"\x90" * (-len(blob) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off_init = _checked_offset(pe, INIT_SITE)
+    data[off_init:off_init + 8] = b"\xE9" + struct.pack("<i", init_va - (INIT_SITE + 5)) + b"\x90\x90\x90"
+    off_chg = _checked_offset(pe, CHG_SITE)
+    data[off_chg:off_chg + 10] = b"\xE9" + struct.pack("<i", chg_va - (CHG_SITE + 5)) + b"\x90" * 5
+    off_chk = _checked_offset(pe, CHK_SITE)
+    data[off_chk:off_chk + 7] = b"\xE9" + struct.pack("<i", chk_va - (CHK_SITE + 5)) + b"\x90\x90"
+    off_null = _checked_offset(pe, NULL_SITE)
+    data[off_null:off_null + 8] = b"\xE9" + struct.pack("<i", null_va - (NULL_SITE + 5)) + b"\x90\x90\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: hide RCTR active/inactive on unidentified (?) Nav Map contacts unless
+# sensors have detected reactor activity (so ghosts don't leak via RCTR: unknown).
+#
+# In the Nav Map info panel (0x4f7c71), RCTR defaults to "`$unknown" and then
+# checks realObject->shipData->isModuleActive(REACTOR).  Because sensor ghosts
+# have realObject == NULL, they always show "unknown", while real ships leak
+# "active"/"inactive" even before identification.  Keep "unknown" while
+# analysisTimeRemaining ([entry+0x118]) > 0 unless REAC ([entry+0x10f]) is lit.
+# Client only.
+# ============================================================
+
+
+def fix_navmap_rctr_unknown_for_unidentified(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Nav Map: unidentified (?) contacts show RCTR unknown unless sensors detect reactor"
+    SITE = 0x004F7C71               # mov eax, [edi+0x130] (6 bytes)
+    UNKNOWN_TARGET = 0x004F7CC3
+    if verify_site(data, pe, SITE, bytes.fromhex("8B8730010000"), label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("F30F108718010000")          # movss xmm0, [edi+0x118]
+    s += bytes.fromhex("0F57C9")                    # xorps xmm1, xmm1
+    s += bytes.fromhex("0F2FC1")                    # comiss xmm0, xmm1
+    jbe_normal = len(s); s += bytes.fromhex("7600") # jbe .normal
+    s += bytes.fromhex("80BF0F01000000")            # cmp byte [edi+0x10f], 0
+    jne_normal = len(s); s += bytes.fromhex("7500") # jne .normal
+    s += b"\xE9" + struct.pack("<i", UNKNOWN_TARGET - (stub_va + len(s) + 5))
+
+    normal_pos = len(s)
+    s += bytes.fromhex("8B8730010000")              # mov eax, [edi+0x130]
+    s += b"\xE9" + struct.pack("<i", (SITE + 6) - (stub_va + len(s) + 5))
+
+    s[jbe_normal + 1] = normal_pos - (jbe_normal + 2)
+    s[jne_normal + 1] = normal_pos - (jne_normal + 2)
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + 6] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: scale sensor ghost spawn distance to the player's actual sensor range.
+#
+# Vanilla spawns ghosts at a hardcoded 8d10 + 35 Gm (43..115 Gm, avg 79 Gm),
+# which is far closer than typical real-ship detection range (~200..350 Gm) and
+# makes ghosts trivially obvious.  Multiply (8d10 + 35) by
+# 3.0 * sensorquality * (efficiency / 100.0), floored at 43 Gm so damaged
+# sensors never spawn ghosts inside the ship.  Client only.
+# ============================================================
+
+
+def fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Sensor ghosts scale spawn distance to player's sensor range"
+    SITE = 0x00515689               # add edi, 0x23; cvtdq2ps xmm1,xmm1; movd xmm2,edi; cvtdq2ps xmm2,xmm2
+    GET_EFF_FN = 0x00437E40
+    EXPECT = bytes.fromhex("83C7230F5BC9660F6ED70F5BD2")
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("83C723")                    # add edi, 35
+    s += bytes.fromhex("505152")                    # push eax, ecx, edx
+    s += bytes.fromhex("8B458C")                    # mov eax, [ebp-0x74] (Ship*)
+    s += bytes.fromhex("85C0")                      # test eax, eax
+    je_done_1 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("8B4040")                    # mov eax, [eax+0x40] (ShipData*)
+    s += bytes.fromhex("85C0")                      # test eax, eax
+    je_done_2 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("8B08")                      # mov ecx, [eax] (SensorModule*)
+    s += bytes.fromhex("85C9")                      # test ecx, ecx
+    je_done_3 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("8B490C")                    # mov ecx, [ecx+0x0c] (SensorComponentContainer*)
+    s += bytes.fromhex("85C9")                      # test ecx, ecx
+    je_done_3b = len(s); s += bytes.fromhex("7400")
+    s += b"\xE8" + struct.pack("<i", GET_EFF_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("F30F2AC0")                  # cvtsi2ss xmm0, eax
+    s += bytes.fromhex("B80000C842")                # mov eax, 100.0f
+    s += bytes.fromhex("660F6ED0")                  # movd xmm2, eax
+    s += bytes.fromhex("F30F5EC2")                  # divss xmm0, xmm2
+    s += bytes.fromhex("8B458C")                    # mov eax, [ebp-0x74]
+    s += bytes.fromhex("8B4040")                    # mov eax, [eax+0x40]
+    s += bytes.fromhex("8B00")                      # mov eax, [eax]
+    s += bytes.fromhex("8B4008")                    # mov eax, [eax+0x08] (SensorClass*)
+    s += bytes.fromhex("85C0")                      # test eax, eax
+    je_done_4 = len(s); s += bytes.fromhex("7400")
+    s += bytes.fromhex("F30F5980E4000000")          # mulss xmm0, [eax+0xe4] (sensorquality)
+    s += bytes.fromhex("B800004040")                # mov eax, 3.0f
+    s += bytes.fromhex("660F6ED0")                  # movd xmm2, eax
+    s += bytes.fromhex("F30F59C2")                  # mulss xmm0, xmm2
+    s += bytes.fromhex("F30F2AD7")                  # cvtsi2ss xmm2, edi
+    s += bytes.fromhex("F30F59D0")                  # mulss xmm2, xmm0
+    s += bytes.fromhex("F30F2CC2")                  # cvttss2si eax, xmm2
+    s += bytes.fromhex("83F82B")                    # cmp eax, 43
+    jl_done_5 = len(s); s += bytes.fromhex("7C00")
+    s += bytes.fromhex("8BF8")                      # mov edi, eax
+
+    done_pos = len(s)
+    s += bytes.fromhex("5A5958")                    # pop edx, ecx, eax
+    s += bytes.fromhex("660F6E4DD4")                # movd xmm1, [ebp-0x2c] (reload bearing)
+    s += bytes.fromhex("0F5BC9")                    # cvtdq2ps xmm1, xmm1
+    s += bytes.fromhex("660F6ED7")                  # movd xmm2, edi
+    s += bytes.fromhex("0F5BD2")                    # cvtdq2ps xmm2, xmm2
+    s += b"\xE9" + struct.pack("<i", (SITE + len(EXPECT)) - (stub_va + len(s) + 5))
+
+    s[je_done_1 + 1] = done_pos - (je_done_1 + 2)
+    s[je_done_2 + 1] = done_pos - (je_done_2 + 2)
+    s[je_done_3 + 1] = done_pos - (je_done_3 + 2)
+    s[je_done_3b + 1] = done_pos - (je_done_3b + 2)
+    s[je_done_4 + 1] = done_pos - (je_done_4 + 2)
+    s[jl_done_5 + 1] = done_pos - (jl_done_5 + 2)
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: scale module boot-screen line progress to effective boottime so all
+# boot lines always finish playing before the module comes online.
+#
+# In the module update loop (0x4af070), vanilla computes bootPct ([ebx+0x28])
+# from the *unmodified* boottime ([moduleClass+0x8c]), then computes the real
+# effective boottime (xmm2) scaled by getBootMultiplier (0x4ae5a0) for module
+# types 3 and 7 (with an extra 0.5x for type 7).  As a result, modules finish
+# booting while the boot screen is only ~20-50% through its lines.
+# Compute effectiveBoottime first and use it for bootPct without changing how
+# long booting actually takes.  Client only.
+# ============================================================
+
+
+def fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Module boot screens scale line speed to effective boot time"
+    SITE = 0x004AF070               # movd xmm0, [ecx+0x8c] ... up to 0x4af0e5
+    CONT_VA = 0x004AF0E5            # movss xmm0, [ebx+0x24]; comiss xmm0, xmm2
+    MULT_FN = 0x004AE5A0
+    EXPECT = bytes.fromhex("660F6E818C0000000F5BC0F30F5EC8")
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("660F6E918C000000")          # movd xmm2, [ecx+0x8c]
+    s += bytes.fromhex("0F5BD2")                    # cvtdq2ps xmm2, xmm2
+    s += bytes.fromhex("8B4104")                    # mov eax, [ecx+0x04] (module type)
+    s += bytes.fromhex("83F803")                    # cmp eax, 3
+    jne_chk7 = len(s); s += bytes.fromhex("7500")   # jne .chk7
+    s += bytes.fromhex("8BCB")                      # mov ecx, ebx
+    s += b"\xE8" + struct.pack("<i", MULT_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8B4308")                    # mov eax, [ebx+0x08]
+    s += bytes.fromhex("0F28D0")                    # movaps xmm2, xmm0
+    s += bytes.fromhex("660F6E888C000000")          # movd xmm1, [eax+0x8c]
+    s += bytes.fromhex("0F5BC9")                    # cvtdq2ps xmm1, xmm1
+    s += bytes.fromhex("F30F59D1")                  # mulss xmm2, xmm1
+    jmp_calc_1 = len(s); s += bytes.fromhex("EB00") # jmp .calc_pct
+
+    chk7_pos = len(s)
+    s += bytes.fromhex("83F807")                    # cmp eax, 7
+    jne_calc_2 = len(s); s += bytes.fromhex("7500") # jne .calc_pct
+    s += bytes.fromhex("8BCB")                      # mov ecx, ebx
+    s += b"\xE8" + struct.pack("<i", MULT_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8B4308")                    # mov eax, [ebx+0x08]
+    s += bytes.fromhex("BA0000003F")                # mov edx, 0.5f
+    s += bytes.fromhex("660F6ECA")                  # movd xmm1, edx
+    s += bytes.fromhex("F30F59C1")                  # mulss xmm0, xmm1
+    s += bytes.fromhex("660F6E908C000000")          # movd xmm2, [eax+0x8c]
+    s += bytes.fromhex("0F5BD2")                    # cvtdq2ps xmm2, xmm2
+    s += bytes.fromhex("F30F59D0")                  # mulss xmm2, xmm0
+
+    calc_pos = len(s)
+    s += bytes.fromhex("0F57C0")                    # xorps xmm0, xmm0
+    s += bytes.fromhex("0F2FD0")                    # comiss xmm2, xmm0
+    jbe_done = len(s); s += bytes.fromhex("7600")   # jbe .done
+    s += bytes.fromhex("F30F104B24")                # movss xmm1, [ebx+0x24]
+    s += bytes.fromhex("F30F5ECA")                  # divss xmm1, xmm2
+    s += bytes.fromhex("B80000C842")                # mov eax, 100.0f
+    s += bytes.fromhex("660F6EC0")                  # movd xmm0, eax
+    s += bytes.fromhex("F30F59C8")                  # mulss xmm1, xmm0
+    s += bytes.fromhex("F30F2CC1")                  # cvttss2si eax, xmm1
+    s += bytes.fromhex("894328")                    # mov [ebx+0x28], eax
+
+    done_pos = len(s)
+    s += b"\xE9" + struct.pack("<i", CONT_VA - (stub_va + len(s) + 5))
+
+    s[jne_chk7 + 1] = chk7_pos - (jne_chk7 + 2)
+    s[jmp_calc_1 + 1] = calc_pos - (jmp_calc_1 + 2)
+    s[jne_calc_2 + 1] = calc_pos - (jne_calc_2 + 2)
+    s[jbe_done + 1] = done_pos - (jbe_done + 2)
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: Report detected hack attempts to authorities & aggro the target.
+#
+# In onHackDetected (0x00508080), only Pirates (role == 2) and reckless
+# smugglers (role == 1 with contraband) react to a detected hack.  Every other
+# ship -- including Authorities and law-abiding Traders -- falls through to
+# 0x00508181, logs "Hack detected by vessel, attempt cancelled", and does
+# nothing (often telling the player "Scans are clean. Travel safely!" right
+# afterwards).
+#
+# Hook 0x00508181 (14 bytes) to replay the log call, then:
+#   1) Deduplicate on ai->target == attacker so a single failed hack never
+#      spams multiple PIRACY FINE emails.
+#   2) Check attacker->isIFFOn() (BYTE PTR [[edi+0x40]+0x34]):
+#      - IFF ON:  set ai->target = attacker, ai->aggroTimer = 120.0f, log a
+#                 warning message to the player, and call
+#                 GameLogic::reportBelligerent(attacker->rego, 1) once.
+#      - IFF OFF: do NOT report or fine the player (authorities don't know
+#                 who you are yet); log a warning that the vessel is alerted.
+# ============================================================
+
+
+def fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Detected hack reports attacker to authorities & aggros target"
+    SITE = 0x00508181
+    RESUME = 0x0050818F
+    LOG_FN = 0x00529010
+    STR_COPY_FN = 0x00402720
+    GET_GAMELOGIC_FN = 0x004125A0
+    REPORT_BELLIGERENT_FN = 0x004A8B50
+    EXPECT = bytes.fromhex("ffb724020000e8840e020083c40c")
+
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    # Embed our two short comms warning strings right after the stub (PIC via call/pop or fixed ptch_va).
+    msg_iff_on = b"WARNING: Cease hacking immediately! Reported to authorities.\x00"
+    msg_iff_off = b"Vessel alerted to hack attempt! (IFF off: identity unknown)\x00"
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    # Replay: push [edi+0x224]; call 0x529010; add esp, 0x0c
+    s += bytes.fromhex("ffb724020000")
+    s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83c40c")
+
+    # Preserve caller-saved registers
+    s += bytes.fromhex("505152")  # push eax; push ecx; push edx
+
+    # mov eax, [ebx+0x44]; test eax, eax; je .skip (near jump)
+    s += bytes.fromhex("8b434485c0")
+    je_skip_1 = len(s)
+    s += b"\x0f\x84\x00\x00\x00\x00"
+
+    # Deduplicate: cmp [eax+0x40], edi; je .skip  (near jump)
+    s += bytes.fromhex("397840")
+    je_skip_2 = len(s)
+    s += b"\x0f\x84\x00\x00\x00\x00"
+
+    # Save esi (we'll hold ai = [ebx+0x44] in esi across helper calls)
+    s += bytes.fromhex("56")      # push esi
+    s += bytes.fromhex("8bf0")    # mov esi, eax
+
+    # Check attacker IFF: mov ecx, [edi+0x40]; test ecx, ecx; je .iff_off; cmp byte ptr [ecx+0x34], 0; je .iff_off
+    s += bytes.fromhex("8b4f4085c9")
+    je_iff_off_1 = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("80793400")
+    je_iff_off_2 = len(s)
+    s += b"\x74\x00"
+
+    # --- IFF ON path ---
+    # mov [esi+0x40], edi; mov [esi+0x44], 120.0f
+    s += bytes.fromhex("897e40c746440000f042")
+
+    # 1) On-screen warning message (PIC)
+    s += bytes.fromhex("e800000000")      # call .next1
+    pic_on_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_msg_on = len(s) - 4
+    s += bytes.fromhex("526a03ffb724020000")
+    s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83c40c")
+
+    # 2) Broadcast on RTCOMMS for all ships to see (0x0051a490)
+    BROADCAST_FN = 0x0051A490
+    STR_ASSIGN_FN = 0x004028D0
+    comms_iff_on = b"SECURITY ALERT! Vessel attempting unauthorized hack! Reporting to authorities."
+    comms_iff_off = b"SECURITY ALERT! Unidentified vessel attempting unauthorized hack!"
+
+    s += bytes.fromhex("837e3c00")        # cmp [esi+0x3c], 0
+    je_no_bc_on = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("83ec188bcc")      # sub esp, 0x18; mov ecx, esp
+    s += bytes.fromhex("c7411000000000c741140f000000c60100")  # empty SSO std::string
+    s += b"\x68" + struct.pack("<I", len(comms_iff_on))
+    s += bytes.fromhex("e800000000")      # call .bc_on_pic
+    pic_bc_on_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_bc_on = len(s) - 4
+    s += bytes.fromhex("52")              # push edx
+    s += b"\xE8" + struct.pack("<i", STR_ASSIGN_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83ec188bcc")      # sub esp, 0x18; mov ecx, esp
+    s += bytes.fromhex("8b566c81c23802000052")  # mov edx, [esi+0x6c]; add edx, 0x238; push edx
+    s += b"\xE8" + struct.pack("<i", STR_COPY_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8b4e3c6a03")      # mov ecx, [esi+0x3c]; push 3
+    s += b"\xE8" + struct.pack("<i", BROADCAST_FN - (stub_va + len(s) + 5))
+    no_bc_on_pos = len(s)
+    s[je_no_bc_on + 1] = no_bc_on_pos - (je_no_bc_on + 2)
+
+    # 3) GameLogic::getInstance()->reportBelligerent(attacker->rego, 1)
+    s += bytes.fromhex("83ec18")          # sub esp, 0x18
+    s += bytes.fromhex("8bcc")            # mov ecx, esp
+    s += bytes.fromhex("8d8738020000")    # lea eax, [edi+0x238]
+    s += b"\x50"                          # push eax
+    s += b"\xE8" + struct.pack("<i", STR_COPY_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("6a01")            # push 1
+    s += b"\xE8" + struct.pack("<i", GET_GAMELOGIC_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8bc8")            # mov ecx, eax
+    s += b"\xE8" + struct.pack("<i", REPORT_BELLIGERENT_FN - (stub_va + len(s) + 5))
+    jmp_pop_esi = len(s)
+    s += b"\xEB\x00"
+
+    # --- IFF OFF path ---
+    iff_off_pos = len(s)
+    s[je_iff_off_1 + 1] = iff_off_pos - (je_iff_off_1 + 2)
+    s[je_iff_off_2 + 1] = iff_off_pos - (je_iff_off_2 + 2)
+    # 1) On-screen warning (no fine, no report, no target lock)
+    s += bytes.fromhex("e800000000")      # call .next2
+    pic_off_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_msg_off = len(s) - 4
+    s += bytes.fromhex("526a03ffb724020000")
+    s += b"\xE8" + struct.pack("<i", LOG_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83c40c")
+
+    # 2) Broadcast on RTCOMMS without naming the player
+    s += bytes.fromhex("837e3c00")        # cmp [esi+0x3c], 0
+    je_no_bc_off = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("83ec188bcc")      # sub esp, 0x18; mov ecx, esp
+    s += bytes.fromhex("c7411000000000c741140f000000c60100")
+    s += b"\x68" + struct.pack("<I", len(comms_iff_off))
+    s += bytes.fromhex("e800000000")      # call .bc_off_pic
+    pic_bc_off_base = len(s)
+    s += bytes.fromhex("5a81c200000000")  # pop edx; add edx, delta
+    fix_bc_off = len(s) - 4
+    s += bytes.fromhex("52")
+    s += b"\xE8" + struct.pack("<i", STR_ASSIGN_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("83ec188bcc")
+    s += bytes.fromhex("8b566c81c23802000052")
+    s += b"\xE8" + struct.pack("<i", STR_COPY_FN - (stub_va + len(s) + 5))
+    s += bytes.fromhex("8b4e3c6a03")
+    s += b"\xE8" + struct.pack("<i", BROADCAST_FN - (stub_va + len(s) + 5))
+    no_bc_off_pos = len(s)
+    s[je_no_bc_off + 1] = no_bc_off_pos - (je_no_bc_off + 2)
+
+    pop_esi_pos = len(s)
+    s[jmp_pop_esi + 1] = pop_esi_pos - (jmp_pop_esi + 2)
+    s += bytes.fromhex("5e")  # pop esi
+
+    skip_pos = len(s)
+    struct.pack_into("<i", s, je_skip_1 + 2, skip_pos - (je_skip_1 + 6))
+    struct.pack_into("<i", s, je_skip_2 + 2, skip_pos - (je_skip_2 + 6))
+
+    s += bytes.fromhex("5a5958")  # pop edx; pop ecx; pop eax
+    s += b"\xE9" + struct.pack("<i", RESUME - (stub_va + len(s) + 5))
+
+    # Append strings right after code (aligned to 4 bytes)
+    code_pad = b"\x90" * (-len(s) % 4)
+    msg_on_off = len(s) + len(code_pad)
+    msg_off_off = msg_on_off + len(msg_iff_on)
+    bc_on_bytes = comms_iff_on + b"\x00"
+    bc_off_bytes = comms_iff_off + b"\x00"
+    bc_on_off = msg_off_off + len(msg_iff_off)
+    bc_off_off = bc_on_off + len(bc_on_bytes)
+    struct.pack_into("<i", s, fix_msg_on, msg_on_off - pic_on_base)
+    struct.pack_into("<i", s, fix_msg_off, msg_off_off - pic_off_base)
+    struct.pack_into("<i", s, fix_bc_on, bc_on_off - pic_bc_on_base)
+    struct.pack_into("<i", s, fix_bc_off, bc_off_off - pic_bc_off_base)
+
+    raw = bytes(s) + code_pad + msg_iff_on + msg_iff_off + bc_on_bytes + bc_off_bytes
+    blob = raw + b"\x90" * (-len(raw) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Fix: Guard 0x005302A7 against null player ship / UI owner pointer.
+#
+# In 0x00530260 (called from 0x00556BA8), [edx+0xd0] (player Ship*) and
+# [ecx+0x224] (UI/screen owner) are dereferenced twice with no null checks,
+# crashing at 0x005302AD if the ship/UI state is null during a transition.
+# ============================================================
+
+
+def fix_null_ship_ui_refresh(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Null-ship/UI guard in screen refresh (0x005302AD crash)"
+    SITE = 0x005302A7
+    RESUME = 0x005302B3
+    SKIP = 0x005302E1
+    EXPECT = bytes.fromhex("8b8ad00000008bb124020000")
+
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    s += bytes.fromhex("8b8ad0000000")    # mov ecx, [edx+0xd0]
+    s += bytes.fromhex("85c9")            # test ecx, ecx
+    je_skip_1 = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("8bb124020000")    # mov esi, [ecx+0x224]
+    s += bytes.fromhex("85f6")            # test esi, esi
+    je_skip_2 = len(s)
+    s += b"\x74\x00"
+    s += b"\xE9" + struct.pack("<i", RESUME - (stub_va + len(s) + 5))
+
+    skip_pos = len(s)
+    s[je_skip_1 + 1] = skip_pos - (je_skip_1 + 2)
+    s[je_skip_2 + 1] = skip_pos - (je_skip_2 + 2)
+    s += b"\xE9" + struct.pack("<i", SKIP - (stub_va + len(s) + 5))
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
+
+
+# ============================================================
+# Feature: Hold Shift to override Time Compression hazard cancellation.
+#
+# In Ship::canUseTimeCompression (0x0040bc71), being inside any hazard
+# unconditionally cancels time compression.  Hook 0x0040bc71 (15 bytes) so
+# that if the ship IS inside a hazard, we check GetAsyncKeyState(VK_SHIFT)
+# (resolved 100% PIC via GetModuleHandleW + GetProcAddress).  When Shift is
+# held, jump to 0x0040bcb7 to allow time compression through the hazard.
+# ============================================================
+
+
+def fix_time_compression_shift_override(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Time compression: hold Shift to override hazard warnings"
+    SITE = 0x0040BC71
+    ALLOW_VA = 0x0040BCB7
+    CANCEL_VA = 0x0040BC80
+    IAT_GET_MOD_HANDLE_W = 0x005CF0A0
+    IAT_GET_PROC_ADDR = 0x005CF084
+    EXPECT = bytes.fromhex("8b868401000085c0743c3858047437")
+
+    if verify_site(data, pe, SITE, EXPECT, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    w_user32 = "user32.dll\x00".encode("utf-16le")
+    s_gaks = b"GetAsyncKeyState\x00"
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    # Replay: mov eax, [esi+0x184]; test eax, eax; je ALLOW; cmp [eax+4], bl; je ALLOW
+    s += bytes.fromhex("8b868401000085c0")
+    je_allow_1 = len(s)
+    s += b"\x74\x00"
+    s += bytes.fromhex("385804")
+    je_allow_2 = len(s)
+    s += b"\x74\x00"
+
+    # Inside hazard: save eax/ecx/edx and resolve user32!GetAsyncKeyState PIC
+    s += bytes.fromhex("505152")
+    s += bytes.fromhex("e800000000")      # call .b1
+    b1 = len(s)
+    s += bytes.fromhex("58")              # pop eax
+    s += bytes.fromhex("8d9000000000")    # lea edx, [eax + user32_delta]
+    fix_u32 = len(s) - 4
+    s += bytes.fromhex("52")              # push edx (L"user32.dll")
+    s += bytes.fromhex("0500000000")      # add eax, iat_gmhw_delta
+    fix_gmhw = len(s) - 4
+    s += bytes.fromhex("ff10")            # call dword ptr [eax] (GetModuleHandleW)
+    s += bytes.fromhex("85c0")            # test eax, eax
+    je_cancel_1 = len(s)
+    s += b"\x74\x00"
+
+    s += bytes.fromhex("e800000000")      # call .b2
+    b2 = len(s)
+    s += bytes.fromhex("59")              # pop ecx
+    s += bytes.fromhex("8d9100000000")    # lea edx, [ecx + gaks_delta]
+    fix_gaks = len(s) - 4
+    s += bytes.fromhex("5250")            # push edx ("GetAsyncKeyState"); push eax (hUser32)
+    s += bytes.fromhex("81c100000000")    # add ecx, iat_gpa_delta
+    fix_gpa = len(s) - 4
+    s += bytes.fromhex("ff11")            # call dword ptr [ecx] (GetProcAddress)
+    s += bytes.fromhex("85c0")            # test eax, eax
+    je_cancel_2 = len(s)
+    s += b"\x74\x00"
+
+    # Call GetAsyncKeyState(VK_SHIFT = 0x10)
+    s += bytes.fromhex("6a10")            # push 0x10
+    s += bytes.fromhex("ffd0")            # call eax
+    s += bytes.fromhex("66a90080")        # test ax, 0x8000
+    jnz_allow = len(s)
+    s += b"\x75\x00"
+
+    cancel_pos = len(s)
+    s[je_cancel_1 + 1] = cancel_pos - (je_cancel_1 + 2)
+    s[je_cancel_2 + 1] = cancel_pos - (je_cancel_2 + 2)
+    s += bytes.fromhex("5a5958")          # pop edx; pop ecx; pop eax
+    s += b"\xE9" + struct.pack("<i", CANCEL_VA - (stub_va + len(s) + 5))
+
+    allow_pop_pos = len(s)
+    s[jnz_allow + 1] = allow_pop_pos - (jnz_allow + 2)
+    s += bytes.fromhex("5a5958")          # pop edx; pop ecx; pop eax
+
+    allow_pos = len(s)
+    s[je_allow_1 + 1] = allow_pos - (je_allow_1 + 2)
+    s[je_allow_2 + 1] = allow_pos - (je_allow_2 + 2)
+    s += b"\xE9" + struct.pack("<i", ALLOW_VA - (stub_va + len(s) + 5))
+
+    pad = b"\x90" * (-len(s) % 4)
+    u32_off = len(s) + len(pad)
+    gaks_off = u32_off + len(w_user32)
+
+    struct.pack_into("<i", s, fix_u32, u32_off - b1)
+    struct.pack_into("<i", s, fix_gmhw, IAT_GET_MOD_HANDLE_W - (stub_va + b1))
+    struct.pack_into("<i", s, fix_gaks, gaks_off - b2)
+    struct.pack_into("<i", s, fix_gpa, IAT_GET_PROC_ADDR - (stub_va + b2))
+
+    raw = bytes(s) + pad + w_user32 + s_gaks
+    blob = raw + b"\x90" * (-len(raw) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    off = _checked_offset(pe, SITE)
+    data[off:off + len(EXPECT)] = b"\xE9" + struct.pack("<i", stub_va - (SITE + 5)) + b"\x90" * (len(EXPECT) - 5)
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    cave_cursor += len(blob)
+
+    # Second hook: threatening vessel detected nearby (0x0040BEB4, 10 bytes)
+    # -> if Shift is held, jump to 0x0040BE9E (return true / allow).
+    THREAT_SITE = 0x0040BEB4
+    THREAT_ALLOW = 0x0040BE9E
+    THREAT_RESUME = 0x0040BEBE
+    THREAT_MSG = 0x005E4CA4
+    THREAT_EXPECT = bytes.fromhex("8b4d086a3e68a44c5e00")
+    if verify_site(data, pe, THREAT_SITE, THREAT_EXPECT, label + " (threat)") is not None:
+        neutralize_relocations(data, pe, THREAT_SITE, len(THREAT_EXPECT), label + " (threat)")
+        ts_va = ptch_va + cave_cursor
+        t = bytearray()
+        t += bytes.fromhex("505152")
+        t += bytes.fromhex("e800000000")      # call .tb1
+        tb1 = len(t)
+        t += bytes.fromhex("58")              # pop eax
+        t += bytes.fromhex("8d9000000000")    # lea edx, [eax + user32_delta]
+        t_u32 = len(t) - 4
+        t += bytes.fromhex("52")
+        t += bytes.fromhex("0500000000")      # add eax, iat_gmhw_delta
+        t_gmhw = len(t) - 4
+        t += bytes.fromhex("ff1085c0")        # call [eax]; test eax, eax
+        tj_c1 = len(t)
+        t += b"\x74\x00"
+        t += bytes.fromhex("e800000000")      # call .tb2
+        tb2 = len(t)
+        t += bytes.fromhex("59")              # pop ecx
+        t += bytes.fromhex("8d9100000000")    # lea edx, [ecx + gaks_delta]
+        t_gaks = len(t) - 4
+        t += bytes.fromhex("5250")
+        t += bytes.fromhex("81c100000000")    # add ecx, iat_gpa_delta
+        t_gpa = len(t) - 4
+        t += bytes.fromhex("ff1185c0")        # call [ecx]; test eax, eax
+        tj_c2 = len(t)
+        t += b"\x74\x00"
+        t += bytes.fromhex("6a10ffd066a90080")
+        tj_allow = len(t)
+        t += b"\x75\x00"
+
+        tc_pos = len(t)
+        t[tj_c1 + 1] = tc_pos - (tj_c1 + 2)
+        t[tj_c2 + 1] = tc_pos - (tj_c2 + 2)
+        t += bytes.fromhex("5a5958")
+        t += bytes.fromhex("8b4d086a3e")
+        t += bytes.fromhex("e800000000")      # call .tb3
+        tb3 = len(t)
+        t += bytes.fromhex("58")              # pop eax
+        t += bytes.fromhex("0500000000")      # add eax, THREAT_MSG - (ts_va + tb3)
+        t_msg = len(t) - 4
+        t += bytes.fromhex("50")              # push eax
+        t += b"\xE9" + struct.pack("<i", THREAT_RESUME - (ts_va + len(t) + 5))
+
+        ta_pos = len(t)
+        t[tj_allow + 1] = ta_pos - (tj_allow + 2)
+        t += bytes.fromhex("5a5958")
+        t += b"\xE9" + struct.pack("<i", THREAT_ALLOW - (ts_va + len(t) + 5))
+
+        struct.pack_into("<i", t, t_u32, (stub_va + u32_off) - (ts_va + tb1))
+        struct.pack_into("<i", t, t_gmhw, IAT_GET_MOD_HANDLE_W - (ts_va + tb1))
+        struct.pack_into("<i", t, t_gaks, (stub_va + gaks_off) - (ts_va + tb2))
+        struct.pack_into("<i", t, t_gpa, IAT_GET_PROC_ADDR - (ts_va + tb2))
+        struct.pack_into("<i", t, t_msg, THREAT_MSG - (ts_va + tb3))
+
+        tblob = bytes(t) + b"\x90" * (-len(t) % 4)
+        data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(tblob)] = tblob
+        toff = _checked_offset(pe, THREAT_SITE)
+        data[toff:toff + len(THREAT_EXPECT)] = b"\xE9" + struct.pack("<i", ts_va - (THREAT_SITE + 5)) + b"\x90" * (len(THREAT_EXPECT) - 5)
+        cave_cursor += len(tblob)
+
+    return cave_cursor
+
+
+# ============================================================
+# Fix: Aug-Dec month lengths in the calendar table (10/30 -> 11/01 bug).
+#
+# Both ois.exe (0x5e00e4) and ois_server.exe (0x5de00c) ship with:
+#   [31, 28, 31, 30, 31, 30, 31, 30, 31, 30, 31, 30]
+# alternating 31/30 all the way through December instead of giving August 31
+# days, so Aug/Oct/Dec have 30 days and Sep/Nov have 31 days.
+# Replace with [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].
+# Client + server.
+# ============================================================
+
+
+def fix_month_days_table(data, pe, server=False):
+    label = "Calendar month lengths (Aug-Dec fixed: 31/30/31/30/31)" + (" (server)" if server else "")
+    TABLE_VA = 0x005DE00C if server else 0x005E00E4
+    OLD = b"".join(struct.pack("<I", x) for x in (31, 28, 31, 30, 31, 30, 31, 30, 31, 30, 31, 30))
+    NEW = b"".join(struct.pack("<I", x) for x in (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31))
+    off = verify_site(data, pe, TABLE_VA, OLD, label)
+    if off is None:
+        (SERVER_FIXES_SKIPPED if server else FIXES_SKIPPED).append(label)
+        return
+    data[off:off + len(NEW)] = NEW
+    print(f"  [OK] {label}")
+    (SERVER_FIXES_APPLIED if server else FIXES_APPLIED).append(label)
+
+
+def fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor):
+    """When config displayRes is invalid, fall back to 1280x720 (or largest mode) instead of 320x200."""
+    label = "Invalid resolution fallback: 1280x720 (or largest mode) instead of 320x200"
+    hook_va = 0x004B1C71
+    ret_va = 0x004B1C86
+    vec_begin_va = 0x0065D760
+    vec_end_va = 0x0065D764
+    disp_idx_va = 0x0065706C
+
+    expected = (
+        bytes.fromhex("ff71048d85d8dfffffc705")
+        + struct.pack("<I", disp_idx_va)
+        + bytes.fromhex("00000000ff31")
+    )
+    if verify_site(data, pe, hook_va, expected, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    cave_va = ptch_va + cave_cursor
+    # PIC base: call $+5; pop edx -> edx = runtime address of pic_va
+    pic_hdr = b"\xE8\x00\x00\x00\x00"
+    pic_va = cave_va + len(pic_hdr)
+    pic_hdr += b"\x5A"  # pop edx
+
+    # Build loop body with exact computed short-jump displacements (all refs relative to edx).
+    cmp_w = bytes.fromhex("813cf100050000")     # 7 bytes: cmp [ecx+esi*8], 1280
+    cmp_h = bytes.fromhex("817cf104d0020000")   # 8 bytes
+    next_part = bytes.fromhex("463bf0")         # inc esi; cmp esi, eax (3 bytes)
+    fallback_part = bytes.fromhex("8d70ff")     # lea esi, [eax-1] (3 bytes)
+    jne_to_next = bytes([0x75, len(cmp_h) + 2])
+    je_to_found = bytes([0x74, len(next_part) + 2 + len(fallback_part)])
+    loop_len_before_jl = len(cmp_w) + len(jne_to_next) + len(cmp_h) + len(je_to_found) + len(next_part)
+    jl_rel = -(loop_len_before_jl + 2)
+    jl_to_loop = bytes([0x7C, jl_rel & 0xFF])
+    store_part = (
+        b"\x89\xB2" + struct.pack("<i", disp_idx_va - pic_va)  # mov [edx+delta], esi
+        + bytes.fromhex("8d0cf1")                              # lea ecx, [ecx+esi*8]
+    )
+    body = cmp_w + jne_to_next + cmp_h + je_to_found + next_part + jl_to_loop + fallback_part + store_part
+    prefix = (
+        pic_hdr
+        + b"\x8B\x8A" + struct.pack("<i", vec_begin_va - pic_va)  # mov ecx, [edx+delta_begin]
+        + b"\x8B\x82" + struct.pack("<i", vec_end_va - pic_va)    # mov eax, [edx+delta_end]
+        + bytes.fromhex("2bc1c1f80385c0")                         # sub eax,ecx; sar eax,3; test eax,eax
+    )
+    # jle skips xor esi,esi (2) + body
+    jle_skip = bytes([0x7E, 2 + len(body)])
+    epilog = bytes.fromhex("ff71048d85d8dfffff") + bytes.fromhex("ff31")
+    cave = prefix + jle_skip + b"\x33\xF6" + body + epilog
+    cave += b"\xE9" + struct.pack("<i", ret_va - (cave_va + len(cave) + 5))
+    cave += b"\x90" * (-len(cave) % 4)
+
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
+    hook_off = _checked_offset(pe, hook_va)
+    patch = b"\xE9" + struct.pack("<i", cave_va - (hook_va + 5))
+    patch += b"\x90" * (len(expected) - len(patch))
+    data[hook_off:hook_off + len(expected)] = patch
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(cave)
+
+
+def fix_fmod_system_create_compat(data, pe, ptch_va, ptch_off, cave_cursor):
+    """Support FMOD 2.02+ (2-arg FMOD_System_Create with headerversion) alongside 1.10 / 2.01."""
+    label = "FMOD 2.02+ compatibility (auto-detect headerversion in FMOD_System_Create)"
+    call_va = 0x004032C0
+    iat_va = 0x005CF308
+
+    expected = b"\xFF\x15" + struct.pack("<I", iat_va)
+    if verify_site(data, pe, call_va, expected, label) is None:
+        FIXES_SKIPPED.append(label)
+        return cave_cursor
+
+    cave_va = ptch_va + cave_cursor
+    cave = bytearray()
+    # PIC base: call $+5; pop ecx
+    cave.extend(b"\xE8\x00\x00\x00\x00")
+    pic_va = cave_va + len(cave)
+    cave.extend(b"\x59")  # pop ecx
+    # mov eax, [ecx + (iat_va - pic_va)] (IAT slot -> FMOD_System_Create)
+    cave.extend(b"\x8B\x81" + struct.pack("<i", iat_va - pic_va))
+    # cmp dword ptr [eax+3], 0x050c458b (mov eax,[ebp+0xc]; add eax,-VER)
+    cave.extend(bytes.fromhex("8178038b450c05"))
+    cave.extend(bytes.fromhex("7402"))  # je .v202
+    cave.extend(bytes.fromhex("ffe0"))  # jmp eax (FMOD 1.10 / 2.01)
+    # .v202: extract expected headerversion from -(imm32 at [eax+7]) and pass as arg2
+    cave.extend(bytes.fromhex(
+        "8b4807"    # mov ecx, [eax+7]
+        "f7d9"      # neg ecx
+        "5a"        # pop edx (ret addr)
+        "870c24"    # xchg ecx, [esp] (ecx=system**, [esp]=headerversion)
+        "51"        # push ecx (system**)
+        "52"        # push edx (ret addr)
+        "ffe0"      # jmp eax
+    ))
+    cave.extend(b"\x90" * (-len(cave) % 4))
+    data[ptch_off + cave_cursor:ptch_off + cave_cursor + len(cave)] = cave
+
+    call_off = _checked_offset(pe, call_va)
+    data[call_off:call_off + 6] = b"\xE8" + struct.pack("<i", cave_va - (call_va + 5)) + b"\x90"
+
+    print(f"  [OK] {label}")
+    FIXES_APPLIED.append(label)
+    return cave_cursor + len(cave)
 
 
 def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
@@ -3424,7 +4807,7 @@ def fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor):
     c += b"\xE9" + _rel32(cave_va, len(c), SKIP_APPEND, 1)         # JMP past the append: duplicate, not added
     data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(c)] = c
     cave_cursor += len(c)
-    off = va_to_offset(pe, SITE)
+    off = _checked_offset(pe, SITE)
     data[off:off + 6] = b"\xE9" + struct.pack("<i", cave_va - (SITE + 5)) + b"\x90"
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
@@ -3565,17 +4948,23 @@ def patch_server_exe(exe_path):
     cave_cursor = fix_weapon_spinup(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
     cave_cursor = fix_behaviour_uninitialised_stealth(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
     cave_cursor = fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
+    cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor, server=True)
 
     # --- PLUGIN HOOK (the user already chose variants in begin_run) ---
+    fix_month_days_table(data, pe, server=True)
     cave_cursor = _plugin_call("apply_exe_fixes", data, pe, ptch_va, ptch_off, cave_cursor,
                                server=True, default=cave_cursor)
     # -------------------
     pe.close()
-
-    if cave_cursor > ptch_size:
-        print(f"ERROR: server cave usage ({cave_cursor} bytes) exceeded reserved space ({ptch_size} bytes) -- "
-              f"aborting without writing ois_server.exe.", file=sys.stderr)
-        return False
+    cave_cursor_int = cave_cursor if isinstance(cave_cursor, int) else 0
+    ptch_size_int = ptch_size if isinstance(ptch_size, int) else 0
+    if cave_cursor_int > ptch_size_int:
+            print(
+                f"ERROR: cave usage ({cave_cursor_int} bytes) exceeded reserved space "
+                f"({ptch_size_int} bytes) -- aborting without writing.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
     server_path.write_bytes(data)
     print(f"Applied {len(SERVER_FIXES_APPLIED)} server fix(es), skipped {len(SERVER_FIXES_SKIPPED)}.")
@@ -3715,15 +5104,21 @@ def _env_path(var):
 
 
 def _windows_registry_values(hive, subkey, value_names):
+    if sys.platform != "win32":
+        return
     try:
         import winreg
     except ImportError:
         return
+    open_key = getattr(winreg, "OpenKey", None)
+    query_val = getattr(winreg, "QueryValueEx", None)
+    if not callable(open_key) or not callable(query_val):
+        return
     try:
-        with winreg.OpenKey(hive, subkey) as key:
+        with open_key(hive, subkey) as key:
             for name in value_names:
                 try:
-                    value, _ = winreg.QueryValueEx(key, name)
+                    value, _ = query_val(key, name)
                 except OSError:
                     continue
                 if isinstance(value, str) and value.strip():
@@ -4022,16 +5417,29 @@ def inspect_exe(exe_path):
     return ExeStatus(exe_path, STATE_PATCHED, version)
 
 
-def parse_version(text):
-    """'0.3.2' -> (0, 3, 2). None when it isn't dotted integers, so a
-    hand-edited or future marker format degrades to 'different', never
-    to a false ordering."""
+def parse_version(text: str | None) -> tuple[int, int, int, int, int, int] | None:
+    """Parse a release, X.Y.Z_devN, or X.Y.Z-PRM.m version into a sortable tuple.
+
+    Pre-release builds sort before their matching release:
+      X.Y.Z_devN < X.Y.Z-PR0.1 < X.Y.Z-PR0.2 < X.Y.Z-PR1.0 < X.Y.Z
+    None means the version has an unknown format and must not be ordered.
+    """
     if not text:
         return None
-    parts = text.strip().split(".")
-    if not all(p.isdigit() for p in parts):
+    cleaned = text.strip().lstrip("vV").split("+", 1)[0]
+    match = re.fullmatch(
+        r"(\d+)\.(\d+)\.(\d+)(?:(?:_dev(\d+))|(?:[-_ ]?[Pp][Rr][-_ ]?(\d+)(?:\.(\d+))?))?",
+        cleaned,
+    )
+    if match is None:
         return None
-    return tuple(int(p) for p in parts)
+    major, minor, patch = (int(part) for part in match.groups()[:3])
+    dev_number, pr_major, pr_minor = match.group(4), match.group(5), match.group(6)
+    if dev_number is not None:
+        return major, minor, patch, 0, int(dev_number), 0
+    if pr_major is not None:
+        return major, minor, patch, 1, int(pr_major), int(pr_minor or 0)
+    return major, minor, patch, 2, 0, 0
 
 
 def ensure_writable(paths):
@@ -4170,10 +5578,10 @@ def restore_news_info(game_dir, keep_backup=False):
 # half an update behind. The firewall rules, repair shortcut and install ping of Patch_OIS.bat are left out.
 # ============================================================
 
-_DLL = {"pkg": None, "go": False, "result": None}
+_DLL: dict[str, Any] = {"pkg": None, "go": False, "result": None}
 
 
-def _dll_module():
+def _dll_module() -> Any:
     try:
         import dll_update
     except ModuleNotFoundError as e:
@@ -4198,12 +5606,25 @@ def dll_begin(game_dir, mode=None):
     try:
         du.add_search_dir(game_dir)
         pkg = du.find_local_package()
+        is_cache = (
+            pkg is not None
+            and pkg.root.resolve() == (du.HERE / du.CACHE_DIRNAME).resolve()
+            and not (pkg.root / ".git").exists()
+        )
+        checked_remote = False
         if pkg is not None:
             missing, bad = du.check_package(pkg)
             if not missing and not bad and _dll_current(du, game_dir, pkg):
-                print(f"\nGame DLLs: already match OIS-Update {pkg.version}; nothing to do.")
-                return
-            if missing or bad:
+                if is_cache:
+                    checked_remote = True
+                    refreshed = du.obtain_package(log=print, allow_download=True)
+                    if refreshed is not None and not any(du.check_package(refreshed)):
+                        pkg = refreshed
+                if _dll_current(du, game_dir, pkg):
+                    print(f"\nGame DLLs: already match OIS-Update {pkg.version}; nothing to do.")
+                    return
+                print(f"\nGame DLLs: OIS-Update {pkg.version} found at {pkg.root}.")
+            elif missing or bad:
                 print(f"\nGame DLLs: the OIS-Update folder at {pkg.root} is incomplete or altered "
                       f"({len(missing)} missing, {len(bad)} with the wrong SHA256).")
                 pkg = None
@@ -4232,8 +5653,8 @@ def dll_begin(game_dir, mode=None):
             go = False
         if not go:
             return
-        if pkg is None:
-            print("  Getting the package...")
+        if pkg is None or (is_cache and not checked_remote):
+            print("  Getting the package..." if pkg is None else "  Checking for OIS-Update updates...")
             pkg = du.obtain_package()
             if pkg is None:
                 print("  [SKIP] No usable package, so the DLLs will not be touched. (The other fixes go ahead.)")
@@ -4297,7 +5718,7 @@ def dll_uninstall(game_dir, keep_backups=False):
 def print_status(game_dir):
     game_dir = Path(game_dir)
     print(f"Install: {game_dir}")
-    print(f"This patcher: v{PATCHER_VERSION}")
+    print(f"This patcher: v{PATCHER_BUILD_ID}")
     for name in PATCHABLE_EXES:
         status = inspect_exe(game_dir / name)
         backup = backup_path_for(game_dir / name)
@@ -4308,8 +5729,8 @@ def print_status(game_dir):
         else:
             backup_note = "  [backup: none]"
         print(f"  {name:<16} {status.describe()}{backup_note}")
-        if status.state == STATE_PATCHED and status.version != PATCHER_VERSION:
-            print(f"  {'':<16} -> run this script with no arguments to update it to v{PATCHER_VERSION}")
+        if status.state == STATE_PATCHED and status.version != PATCHER_BUILD_ID:
+            print(f"  {'':<16} -> run this script with no arguments to update it to v{PATCHER_BUILD_ID}")
     if gog_port is not None:
         try:
             _pe = pefile.PE(str(game_dir / GAME_EXE_NAME), fast_load=True)
@@ -4360,8 +5781,9 @@ def uninstall(game_dir, assume_yes=False, keep_backups=False, extra_exes=()):
         if status.state == STATE_MISSING:
             continue
         usable, reason = check_backup_usable(backup_path_for(exe_path))
+        reason_text = reason or "unknown"
         print(f"  {exe_path.name:<16} {status.describe()}"
-              f"{'  [backup available]' if usable else '  [backup: ' + reason + ']'}")
+              f"{'  [backup available]' if usable else '  [backup: ' + reason_text + ']'}")
         if usable:
             restorable.append(exe_path)
         elif status.is_patched:
@@ -4448,7 +5870,7 @@ def prepare_for_patch(client_exe, force=False, assume_yes=False):
         return None
 
     def is_current(status):
-        return status.state == STATE_PATCHED and status.version == PATCHER_VERSION
+        return status.state == STATE_PATCHED and status.version == PATCHER_BUILD_ID
 
     any_backup = any(backup_path_for(st.path).is_file()
                      for st in (client, server) if st.state != STATE_MISSING)
@@ -4462,7 +5884,7 @@ def prepare_for_patch(client_exe, force=False, assume_yes=False):
     # fall through to "already current", quietly leaving co-op unpatched.
     server_ok = server.state == STATE_MISSING or is_current(server)
     if is_current(client) and server_ok and not force:
-        print(f"\n{client_exe.name} is already patched by this exact version (v{PATCHER_VERSION}).")
+        print(f"\n{client_exe.name} is already patched by this exact build (v{PATCHER_BUILD_ID}).")
         print("Leaving it alone and refreshing the data-only mod instead "
               "(pass --force to re-patch from the backup anyway).")
         return "mod-only"
@@ -4516,7 +5938,7 @@ def prepare_for_patch(client_exe, force=False, assume_yes=False):
     if force and not client.is_patched:
         print(f"\n--force: re-patching (nothing to restore -- {client_exe.name} isn't currently patched).")
     else:
-        print(f"\nThis install was patched by {label}; this script is v{PATCHER_VERSION}.")
+        print(f"\nThis install was patched by {label}; this script is v{PATCHER_BUILD_ID}.")
         print("Updating means restoring the original exe(s) from their backups and applying")
         print("the current fixes to them. Save games and settings are not involved.")
 
@@ -4883,16 +6305,30 @@ def main():
     pe = load_pe(data)
     pe.parse_data_directories()
 
-    gog = gog_port is not None and gog_port.is_gog_client(pe)
+    gog = gog_port is not None and callable(getattr(gog_port, "is_gog_client", None)) and gog_port.is_gog_client(pe)
     if gog:
         # The GOG build is the same game compiled separately: every address differs. gog_port.py re-runs the fixes it has a
         # table for at the GOG addresses and skips the rest (see that file); the Steam addresses are never used on it.
-        ported, failed = gog_port.install(sys.modules[__name__])
-        print("\nGOG build of ois.exe detected (not the Steam build): using the GOG address table.")
-        not_ported = len(gog_port.UNPORTED) + len(failed)
-        print(f"  {len(ported) + len(gog_port.NATIVE)} fix(es) are available for it"
-              + (f"; {not_ported} newer one(s) are not ported yet and will be skipped." if not_ported else
-                 ": every client fix has a GOG address."))
+        install_gog = getattr(gog_port, "install", None)
+        if not callable(install_gog):
+            gog = False
+            print("\nGOG build detected, but the GOG address table has no installer.")
+        else:
+            install_result = install_gog(sys.modules[__name__])
+            if not isinstance(install_result, tuple) or len(install_result) != 2:
+                raise TypeError("GOG installer must return (ported, failed).")
+            ported, failed = install_result
+            print("\nGOG build of ois.exe detected (not the Steam build): using the GOG address table.")
+            ported = ported if isinstance(ported, (list, tuple, set)) else ()
+            failed = failed if isinstance(failed, (list, tuple, set)) else ()
+            unported_value = getattr(gog_port, "UNPORTED", ())
+            native_value = getattr(gog_port, "NATIVE", ())
+            unported = unported_value if isinstance(unported_value, (list, tuple, set)) else ()
+            native = native_value if isinstance(native_value, (list, tuple, set)) else ()
+            not_ported = len(unported) + len(failed)
+            print(f"  {len(ported) + len(native)} fix(es) are available for it"
+                  + (f"; {not_ported} newer one(s) are not ported yet and will be skipped." if not_ported else
+                     ": every client fix has a GOG address."))
 
     print("\nApplying fixes:")
     cave_cursor = VERSION_MARKER_SIZE  # first bytes of the cave are reserved for the version marker
@@ -4900,7 +6336,7 @@ def main():
     fix_pirate_hunt_format_string(data, pe)
     cave_cursor = fix_music_leak(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_burnvector_strict_compare(data, pe, ptch_va, ptch_off, cave_cursor)
-    fix_burnvector_travelstate(data, pe)
+    cave_cursor = fix_burnvector_travelstate(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_burnvector_singularity(data, pe, ptch_va, ptch_off, cave_cursor)
     fix_unknown_room_spam(data, pe)
     cave_cursor = fix_pda_render_guard(data, pe, ptch_va, ptch_off, cave_cursor)
@@ -4939,12 +6375,29 @@ def main():
     cave_cursor = fix_nav_jump_range_efficiency(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_station_to_ship_crash(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_resolution_list_duplicates(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_default_resolution_fallback(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_fmod_system_create_compat(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_mail_select_out_of_range(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_config_blank_line_log(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_eng_move_empty_slot(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_free_station_undock_permission(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_depot_hail(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_spinup_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_brand_new_config_label(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_version_notes(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_options_menu_extras(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_emcon_restore_iff(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_dock_open_module_stay_off(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_news_initial_selection(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_pwr_connect_open_module_guard(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_recheck_tabs_rebuild_topbar(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_navmap_rctr_unknown_for_unidentified(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_sensor_ghost_range(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_boot_screen_progress_scale(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_hack_detected_report(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_null_ship_ui_refresh(data, pe, ptch_va, ptch_off, cave_cursor)
+    cave_cursor = fix_time_compression_shift_override(data, pe, ptch_va, ptch_off, cave_cursor)
+    fix_month_days_table(data, pe, server=False)
 
     # --- PLUGIN HOOK ---
     if gog:
@@ -4955,8 +6408,14 @@ def main():
     # -------------------
     pe.close()
 
-    if cave_cursor > ptch_size:
-        print(f"\nERROR: cave usage ({cave_cursor} bytes) exceeded reserved space ({ptch_size} bytes) -- aborting without writing.", file=sys.stderr)
+    cave_cursor_int = cave_cursor if isinstance(cave_cursor, int) else 0
+    ptch_size_int = ptch_size if isinstance(ptch_size, int) else 0
+    if cave_cursor_int > ptch_size_int:
+        print(
+            f"ERROR: cave usage ({cave_cursor_int} bytes) exceeded reserved space "
+            f"({ptch_size_int} bytes) -- aborting without writing.",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     exe_path.write_bytes(data)
@@ -4981,7 +6440,7 @@ def main():
     else:
         print("ois_server.exe: not patched, see above (only matters for hosting/joining co-op games).")
     print(f"Bugfix mod: {'installed' if mod_installed else 'skipped, see above'}")
-    if gog and (gog_port.UNPORTED or FIXES_SKIPPED):
+    if gog and ((getattr(gog_port, "UNPORTED", ()) if gog_port is not None else ()) or FIXES_SKIPPED):
         print("GOG build: any fixes listed as skipped above are not available for the GOG build yet.")
     for line in dll_summary_lines() + (_plugin_call("summary_lines", default=[]) or []):
         print(line)
@@ -4990,6 +6449,10 @@ def main():
     print("To undo everything (exe(s) restored, mod removed):")
     print("  python ois_patcher.py --uninstall")
     print("To see what's installed at any time: python ois_patcher.py --status")
+    launcher_script = Path(__file__).resolve().parent / ("launch_patcher_windows.bat" if sys.platform == "win32" else "launch_patcher_linux.sh")
+    print("\nTip: Use the GUI launcher for update checks, game settings, and crash reporting:")
+    print(f"  {launcher_script}")
+    print(f'  Optional Steam Launch Option: "{launcher_script}" %command%')
 
 
 if __name__ == "__main__":
@@ -4998,7 +6461,7 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except KeyboardInterrupt:
-        print("\nCancelled.")
+        print("\nCancelled. Changes may not have been applied correctly, best to rerun the patcher.")
         sys.exit(130)
     except Exception:
         import traceback
