@@ -1059,7 +1059,7 @@ def run_gui(initial_file: Path | None = None) -> int:
             self.path_var.set(path.name)
             self.v_pilot.set(str(sv.get_meta(1001, "")))
             self.v_ship_name.set(str(sv.get_meta(1003, sv.ship_strings[1])))
-            self.v_credits.set(str(sv.get_meta(1002, 0)))
+            self.v_credits.set(str(sv.classval))
             self.v_date.set(str(sv.get_meta(1007, "")))
             self.v_station.set(str(sv.get_meta(1009, "")))
             self.v_diff.set(str(sv.difficulty))
@@ -1088,7 +1088,9 @@ def run_gui(initial_file: Path | None = None) -> int:
             if hull_id:
                 sv.set_meta(1004, 1, hull_id)
                 sv.ship_strings[0] = hull_id
-            sv.set_meta(1002, 0, max(0, int(self.v_credits.get().strip() or "0")))
+            credits = max(0, int(self.v_credits.get().strip() or "0"))
+            sv.set_meta(1002, 0, credits)   # load-menu preview
+            sv.classval = credits           # actual live credits loaded into memory
             sv.set_meta(1007, 1, self.v_date.get().strip())
             sv.set_meta(1009, 1, self.v_station.get().strip())
             sv.difficulty = max(0, int(self.v_diff.get().strip() or "0"))
