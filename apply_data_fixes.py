@@ -830,6 +830,51 @@ def add_depot(text, index, name):
     return text[:m.end()] + depot_block(index, name, x, y) + text[m.end():]
 
 
+def fix_asteroid_navpoints(assets_dir, mod_dst_dir, radius=30):
+    """Promote normal/stealth/warning navpoints inside asteroid fields to meshtype=hazard
+    so Pather applies the 50.0 hazard cost instead of 1.0-3.0.
+    Returns (navpoints_updated, sectors_updated)."""
+    assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
+    r2 = radius * radius
+    nav_count = sec_count = 0
+    for src in sorted(assets_dir.glob("sector_*.txt")):
+        dst = mod_dst_dir / src.name
+        text = (dst if dst.is_file() else src).read_text(encoding="utf-8")
+        asts = []
+        for blk in re.findall(r"begin asteroidfield\s*(.*?)end asteroidfield", text, re.S):
+            lx = re.search(r"^\s*locationx=(-?\d+)", blk, re.M)
+            ly = re.search(r"^\s*locationy=(-?\d+)", blk, re.M)
+            if lx and ly:
+                asts.append((int(lx.group(1)), int(ly.group(1))))
+        if not asts:
+            continue
+        changed_here = 0
+
+        def _fix_nav(m):
+            nonlocal changed_here
+            blk = m.group(0)
+            mt = re.search(r"(?m)^(\s*meshtype=)(normal|stealth|warning)(\s*)$", blk)
+            if not mt:
+                return blk
+            lx = re.search(r"^\s*locationx=(-?\d+)", blk, re.M)
+            ly = re.search(r"^\s*locationy=(-?\d+)", blk, re.M)
+            if not (lx and ly):
+                return blk
+            nx, ny = int(lx.group(1)), int(ly.group(1))
+            if any((nx - ax) ** 2 + (ny - ay) ** 2 <= r2 for ax, ay in asts):
+                changed_here += 1
+                return blk[:mt.start(2)] + "hazard" + blk[mt.end(2):]
+            return blk
+
+        new_text = re.sub(r"begin navpoint\r?\n.*?end navpoint", _fix_nav, text, flags=re.S)
+        if changed_here:
+            mod_dst_dir.mkdir(parents=True, exist_ok=True)
+            dst.write_text(new_text, encoding="utf-8")
+            nav_count += changed_here
+            sec_count += 1
+    return nav_count, sec_count
+
+
 def apply_depots(assets_dir, mod_dst_dir):
     """Writes the depot-carrying sector files into the mod folder.  Returns how many were written."""
     assets_dir, mod_dst_dir = Path(assets_dir), Path(mod_dst_dir)
@@ -1032,6 +1077,10 @@ def apply_all(assets_dir, mod_dst_dir):
     depots = apply_depots(assets_dir, mod_dst_dir)
     if depots:
         print(f"  [OK] {depots} depots added (repair, rearm and countermeasure refill)")
+
+    ast_navs, ast_secs = fix_asteroid_navpoints(assets_dir, mod_dst_dir)
+    if ast_navs:
+        print(f"  [OK] {ast_navs} navpoint(s) inside asteroid fields marked as meshtype=hazard across {ast_secs} sector(s)")
 
     added_emails = add_missing_module_emails(assets_dir, mod_dst_dir)
     if added_emails:

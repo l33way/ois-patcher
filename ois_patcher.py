@@ -701,26 +701,98 @@ def fix_burnvector_strict_compare(data, pe, ptch_va, ptch_off, cave_cursor):
 
 
 # ============================================================
-# Fix 4: switchTravelState per-frame recompute (pure control flow, no cave)
+# Fix 4: switchTravelState off-course check with 0/360 angle wrap
+#
+# Vanilla switchTravelState (0x00517195) checks whether the ship's bearing to
+# the next waypoint differs from wp->targetAngle by more than 45 degrees and
+# calls resetBurnVector() if so.  Previously this fix skipped the entire check
+# to stop log spam, which meant ships that drifted or picked a bad burn angle
+# after hitting a waypoint (e.g. Marco Tran turning 326 deg instead of 240 deg)
+# flew straight through asteroid belts with zero course corrections.
+#
+# Instead, leave 0x00517195 intact and replace 0x00517221..0x00517254 with a
+# position-independent check that:
+#   1) skips recompute when wp->targetAngle < 0 (the -1.0 sentinel),
+#   2) computes diff = abs(wp->targetAngle - bearing),
+#   3) wraps diff to [0, 180] (if diff > 180: diff = 360 - diff), and
+#   4) recomputes only when diff >= 45 degrees.
 # ============================================================
 
-def fix_burnvector_travelstate(data, pe):
-    label = "Burn-vector spam #2 (switchTravelState per-frame recompute)"
-    PATCH_SITE_VA, EXIT_VA = 0x00517195, 0x00517286
+def fix_burnvector_travelstate(data, pe, ptch_va, ptch_off, cave_cursor):
+    label = "Burn-vector spam #2 (switchTravelState 0/360-wrapped off-course check)"
+    PATCH_SITE_VA = 0x00517221
+    RECOMPUTE_VA = 0x00517254
+    EXIT_VA = 0x00517286
 
-    expected = bytes([0x83, 0xF8, 0x02, 0x0F, 0x85, 0xE8, 0x00, 0x00, 0x00])
+    expected = bytes.fromhex(
+        "f30f104f10f30f101de41763000f2ecb9ff6c4447b1d660f5ac2"
+        "f30f5cc80f57c00f2fc17604f30f59cb0f2f0d281763007232"
+    )
     off = verify_site(data, pe, PATCH_SITE_VA, expected, label)
     if off is None:
         FIXES_SKIPPED.append(label)
-        return
+        return cave_cursor
 
-    redirect = bytearray([0xE9, 0, 0, 0, 0])
-    struct.pack_into("<i", redirect, 1, EXIT_VA - (PATCH_SITE_VA + 5))
+    neutralize_relocations(data, pe, PATCH_SITE_VA, len(expected), label)
+
+    stub_va = ptch_va + cave_cursor
+    s = bytearray()
+    # xmm1 = wp->targetAngle; if xmm1 < 0.0f -> skip (EXIT_VA)
+    s += bytes.fromhex("f30f104f10")        # movss xmm1, [edi+0x10]
+    s += bytes.fromhex("0f57c0")            # xorps xmm0, xmm0
+    s += bytes.fromhex("0f2fc8")            # comiss xmm1, xmm0
+    jb_exit_1 = len(s)
+    s += b"\x72\x00"                        # jb .exit
+
+    # xmm0 = (float)xmm2 (bearing_to_wp); xmm1 = abs(xmm1 - xmm0)
+    s += bytes.fromhex("660f5ac2")          # cvtpd2ps xmm0, xmm2
+    s += bytes.fromhex("f30f5cc8")          # subss xmm1, xmm0
+    s += bytes.fromhex("0f57c0")            # xorps xmm0, xmm0
+    s += bytes.fromhex("0f2fc1")            # comiss xmm0, xmm1
+    jbe_pos = len(s)
+    s += b"\x76\x00"                        # jbe .pos
+    s += bytes.fromhex("b8000080bf")        # mov eax, -1.0f (0xbf800000)
+    s += bytes.fromhex("660f6ed8")          # movd xmm3, eax
+    s += bytes.fromhex("f30f59cb")          # mulss xmm1, xmm3
+    pos_off = len(s)
+    s[jbe_pos + 1] = pos_off - (jbe_pos + 2)
+
+    # if xmm1 > 180.0f: xmm1 = 360.0f - xmm1
+    s += bytes.fromhex("b800003443")        # mov eax, 180.0f (0x43340000)
+    s += bytes.fromhex("660f6ed8")          # movd xmm3, eax
+    s += bytes.fromhex("0f2fcb")            # comiss xmm1, xmm3
+    jbe_cmp = len(s)
+    s += b"\x76\x00"                        # jbe .cmp45
+    s += bytes.fromhex("b80000b443")        # mov eax, 360.0f (0x43b40000)
+    s += bytes.fromhex("660f6ec0")          # movd xmm0, eax
+    s += bytes.fromhex("f30f5cc1")          # subss xmm0, xmm1
+    s += bytes.fromhex("0f28c8")            # movaps xmm1, xmm0
+    cmp_off = len(s)
+    s[jbe_cmp + 1] = cmp_off - (jbe_cmp + 2)
+
+    # if xmm1 < 45.0f -> .exit; else -> RECOMPUTE_VA
+    s += bytes.fromhex("b800003442")        # mov eax, 45.0f (0x42340000)
+    s += bytes.fromhex("660f6ed8")          # movd xmm3, eax
+    s += bytes.fromhex("0f2fcb")            # comiss xmm1, xmm3
+    jb_exit_2 = len(s)
+    s += b"\x72\x00"                        # jb .exit
+    s += b"\xE9" + struct.pack("<i", RECOMPUTE_VA - (stub_va + len(s) + 5))
+
+    exit_off = len(s)
+    s[jb_exit_1 + 1] = exit_off - (jb_exit_1 + 2)
+    s[jb_exit_2 + 1] = exit_off - (jb_exit_2 + 2)
+    s += b"\xE9" + struct.pack("<i", EXIT_VA - (stub_va + len(s) + 5))
+
+    blob = bytes(s) + b"\x90" * (-len(s) % 4)
+    data[ptch_off + cave_cursor: ptch_off + cave_cursor + len(blob)] = blob
+
+    redirect = b"\xE9" + struct.pack("<i", stub_va - (PATCH_SITE_VA + 5))
     redirect += b"\x90" * (len(expected) - len(redirect))
     data[off:off + len(expected)] = redirect
 
     print(f"  [OK] {label}")
     FIXES_APPLIED.append(label)
+    return cave_cursor + len(blob)
 
 
 # ============================================================
@@ -5922,7 +5994,7 @@ def main():
     fix_pirate_hunt_format_string(data, pe)
     cave_cursor = fix_music_leak(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_burnvector_strict_compare(data, pe, ptch_va, ptch_off, cave_cursor)
-    fix_burnvector_travelstate(data, pe)
+    cave_cursor = fix_burnvector_travelstate(data, pe, ptch_va, ptch_off, cave_cursor)
     cave_cursor = fix_burnvector_singularity(data, pe, ptch_va, ptch_off, cave_cursor)
     fix_unknown_room_spam(data, pe)
     cave_cursor = fix_pda_render_guard(data, pe, ptch_va, ptch_off, cave_cursor)
