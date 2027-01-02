@@ -464,7 +464,7 @@ def run_gui(initial_file: Path | None = None) -> int:
                 st.theme_use("clam")
             except tk.TclError:
                 pass
-            st.configure(".", background=BG, foreground=FG)
+            st.configure(".", background=BG)
             st.configure("TFrame", background=BG)
             st.configure("Card.TFrame", background=CARD)
             st.configure("TLabel", background=BG, foreground=FG)
@@ -472,6 +472,13 @@ def run_gui(initial_file: Path | None = None) -> int:
             st.configure("Muted.TLabel", background=CARD, foreground=MUTED)
             st.configure("Title.TLabel", background=BG, foreground=FG, font=("TkDefaultFont", 14, "bold"))
             st.configure("Sec.TLabel", background=CARD, foreground=ACCENT, font=("TkDefaultFont", 10, "bold"))
+            st.configure("TButton", background="#1f2937", foreground=FG, bordercolor=BORDER, padding=(10, 4))
+            st.map(
+                "TButton",
+                background=[("active", "#2b384a"), ("pressed", "#15202b"), ("disabled", "#141a22")],
+                foreground=[("active", FG), ("pressed", FG), ("disabled", MUTED)],
+            )
+            st.configure("TEntry", fieldbackground="#0d1117", foreground=FG, insertcolor=FG, bordercolor=BORDER)
             st.configure("TNotebook", background=BG, borderwidth=0)
             st.configure("TNotebook.Tab", background=CARD, foreground=MUTED, padding=(14, 6))
             st.map("TNotebook.Tab", background=[("selected", ACCENT)], foreground=[("selected", "#000000")])
