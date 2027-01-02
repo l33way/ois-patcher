@@ -478,7 +478,7 @@ def add_ptch_section(data) -> tuple[int, int, int]:
     sec_hdr_off = _file_offset(ptch_section)
     pe2.close()
 
-    CAVE_FILE_SIZE = 0x1000
+    CAVE_FILE_SIZE = 0x2000
     new_raw_data_offset = len(data)
     if new_raw_data_offset % file_align != 0:
         data.extend(b"\x00" * (file_align - (new_raw_data_offset % file_align)))
