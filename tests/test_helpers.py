@@ -315,6 +315,31 @@ class VersionTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_spotify_url_uses_hostname_not_substring(self):
+        import ois_launcher
+
+        spotify_urls = [
+            "https://spotify.com/track/123",
+            "https://open.spotify.com/track/123",
+            "HTTP://OPEN.SPOTIFY.COM:8080/track/123",
+            "open.spotify.com/track/123",
+            "//open.spotify.com/track/123",
+        ]
+        for url in spotify_urls:
+            with self.subTest(url=url):
+                self.assertTrue(ois_launcher.is_spotify_url(url))
+
+        non_spotify_urls = [
+            "https://evil-spotify.com/track/123",
+            "https://spotify.com.evil.test/track/123",
+            "https://evil.test/spotify.com/track/123",
+            "https://spotify.com@evil.test/track/123",
+            "https://[invalid",
+        ]
+        for url in non_spotify_urls:
+            with self.subTest(url=url):
+                self.assertFalse(ois_launcher.is_spotify_url(url))
+
     def test_parse_github_repo_variants(self):
         import ois_launcher
         self.assertEqual(

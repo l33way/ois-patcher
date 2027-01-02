@@ -459,6 +459,21 @@ def find_yt_dlp() -> str | None:
     return shutil.which("yt-dlp")
 
 
+def is_spotify_url(url: str) -> bool:
+    """Return whether a URL points to Spotify or one of its subdomains."""
+    candidate = url.strip()
+    if not candidate:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+        if not parsed.netloc:
+            parsed = urllib.parse.urlsplit(f"//{candidate}")
+        hostname = parsed.hostname
+    except ValueError:
+        return False
+    return bool(hostname and (hostname == "spotify.com" or hostname.endswith(".spotify.com")))
+
+
 def download_youtube_mp3(
     url: str,
     game_dir: Path,
@@ -1388,7 +1403,7 @@ def run_gui(from_game: bool = False, steam_cmd: list[str] | None = None) -> int:
             if not url:
                 self.music_status_var.set("Paste a YouTube video or playlist URL first.")
                 return
-            if "spotify.com" in url.lower():
+            if is_spotify_url(url):
                 self.music_status_var.set(
                     "Spotify links are DRM-protected and can't be downloaded directly. "
                     "Use a YouTube URL or 'Add Local MP3...' instead."
